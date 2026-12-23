@@ -33,7 +33,7 @@ trap cleanup TERM INT EXIT
 echo "Starting Cloudflare Quick Tunnel (zero account, zero API key)..."
 PUBLIC_URL=""
 for _ in $(seq 1 40); do
-  PUBLIC_URL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)"
+  PUBLIC_URL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | grep -v '^https://api\.trycloudflare\.com$' | head -n 1 || true)"
   if [ -n "$PUBLIC_URL" ]; then
     break
   fi
