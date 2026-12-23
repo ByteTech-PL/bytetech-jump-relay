@@ -18,4 +18,6 @@ RUN sed -i 's/\r$//' /usr/local/etc/sshd_config /usr/local/bin/ws_bridge.py /usr
   && chmod 644 /usr/local/etc/sshd_config /srv/www/index.html /srv/www/ps_template.ps1 \
   && chmod +x /usr/local/bin/ws_bridge.py /usr/local/bin/entrypoint.sh
 
+EXPOSE 1080 13389 15985 12222 2080 23389 25985 22222 3080 33389 35985 32222
+
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -1,12 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
-# Wymus TLS 1.2+ dla ClientWebSocket na starszych wersjach Windows Server / PowerShell 5.1
-try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]12288
-} catch {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-}
-[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+# Wymus wylacznie TLS 1.2 (bez Tls13/12288, ktore psuje Schannel/ClientWebSocket w PS 5.1 / .NET 4.8 na Win10/WS2019)
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# Wyczysc ewentualny stary ScriptBlock z poprzedniego uruchomienia (C# ponizej ustawia thread-safe delegate)
+[Net.ServicePointManager]::ServerCertificateValidationCallback = $null
 
 # Sprawdz czy WinRM (5985) slucha lokalnie; jesli nie i dzialamy jako Admin, wlacz Enable-PSRemoting
 $winrmOk = $false
@@ -65,6 +62,7 @@ public class WsTcpProxy : IDisposable
 
     public WsTcpProxy(string wsUrl)
     {
+        ServicePointManager.ServerCertificateValidationCallback = delegate { return true; };
         _wsUrl = wsUrl;
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
