@@ -38,8 +38,6 @@
   const fwdSlotSelect = el("fwd-slot");
   const fwdLabelInput = el("fwd-label");
   const fwdHostInput = el("fwd-host");
-  const fwdPortInput = el("fwd-port");
-  const fwdProtoSelect = el("fwd-proto");
   const fwdUserInput = el("fwd-user");
   const fwdPassInput = el("fwd-pass");
   const fwdTbody = el("fwd-tbody");
@@ -56,14 +54,6 @@
 
   const toastEl = el("toast");
 
-  const PROTO_DEFAULT_PORTS = {
-    ssh: 22,
-    rdp: 3389,
-    winrm: 5985,
-    https: 443,
-    http: 80,
-    tcp: 443,
-  };
 
   let lastStatus = null;
   let pollTimer = null;
@@ -171,6 +161,7 @@
   function showLogin() {
     showPassword(false);
     el("profiles").close();
+    forwardUI.close();
     if (!helpModal.hidden) closeHelp();
     if (!termModal.hidden) closeTerminal();
     if (pollTimer) {
@@ -208,7 +199,7 @@
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const detail = typeof data.detail === "string" ? data.detail : "";
-      if (url.startsWith("/api/profiles/")) throw new Error(detail);
+      if (url.startsWith("/api/profiles/") || options.method === "PATCH") throw new Error(detail);
       if (resp.status === 401) throw new Error(t("Nieprawidłowe hasło.", "Incorrect password."));
       if (resp.status === 422) throw new Error(t("Sprawdź dane formularza.", "Check the form fields."));
       let reason = "Request failed";
@@ -258,7 +249,7 @@
   function syncSlotSelect(slots) {
     const prev = fwdSlotSelect.value;
     const usable = slots.filter((s) => s.status !== "revoked");
-    createFwdForm.querySelector('button[type="submit"]').disabled = usable.length === 0;
+    createFwdForm.querySelector('button[type="submit"]').disabled = usable.length === 0 || createFwdForm.hasAttribute("aria-busy");
     if (usable.length === 0) {
       fwdSlotSelect.innerHTML = `<option value="">${t("Brak aktywnych slotów", "No active slots")}</option>`;
       fwdSlotSelect.disabled = true;
@@ -268,7 +259,7 @@
     fwdSlotSelect.innerHTML = usable
       .map(
         (s) =>
-          `<option value="${escHtml(s.id)}">${escHtml(s.label)} (${s.status === "online" ? "ONLINE" : t("OCZEKUJE", "WAITING")} · :${s.ports.socks})</option>`
+          `<option value="${escHtml(s.id)}">${escHtml(s.label)}</option>`
       )
       .join("");
     if (prev && usable.some((s) => s.id === prev)) {
@@ -381,111 +372,14 @@
     return text;
   }
 
+  const forwardUI = window.initForwards({
+    apiFetch, copyText, escHtml, formatBytes, forwardError, getSlots:() => cachedSlots,
+    getForwards:() => cachedForwards, refreshAll, rememberAction, showToast,
+  });
+
   function renderForwards(forwards) {
-    const restoreFocus = rememberAction(fwdTbody);
     cachedForwards = forwards;
-    if (forwards.length === 0) {
-      fwdTbody.innerHTML = `
-        <tr>
-          <td colspan="7" class="muted" style="text-align:center; padding: 24px;">
-            ${t("Brak aktywnych przekierowań.", "No active forwards.")}
-          </td>
-        </tr>`;
-      return;
-    }
-
-    fwdTbody.innerHTML = forwards
-      .map((f) => {
-        const up = Boolean(f.running && f.slot_status !== "revoked");
-        const hasErr = Boolean(f.last_error);
-        let statusCls = "status-pill--revoked";
-        let dotCls = "dot--revoked";
-        let statusText = "STOP";
-        if (!up) {
-          statusCls = "status-pill--revoked";
-          dotCls = "dot--revoked";
-          statusText = "STOP";
-        } else if (f.probe_ok === true) {
-          statusCls = "status-pill--online";
-          dotCls = "dot--online";
-          statusText = f.probe_ms != null ? `ONLINE (${f.probe_ms} ms)` : "ONLINE";
-        } else if (f.probe_ok === false) {
-          statusCls = "status-pill--error";
-          dotCls = "dot--revoked";
-          statusText = t("BRAK POŁĄCZENIA", "UNREACHABLE");
-        } else {
-          statusCls = "status-pill--online";
-          dotCls = "dot--online";
-          statusText = t("AKTYWNY", "ACTIVE");
-        }
-
-        const localAddr = `127.0.0.1:${f.local_port}`;
-        const bannerHtml = f.probe_banner
-          ? `<span class="fwd-banner mono">${escHtml(f.probe_banner)}</span>`
-          : "";
-        const errHtml = hasErr
-          ? `<span class="fwd-err mono">${escHtml(forwardError(f.last_error))}</span>`
-          : "";
-        const credTag = f.username
-          ? ` · ${escHtml(f.username)}${f.has_password ? " ✓" : ""}`
-          : "";
-
-        const actionBtns = [
-          `<button type="button" class="btn btn-ghost btn-xs" data-probe-fwd="${escHtml(f.id)}" title="${t("Sprawdź połączenie TCP/SOCKS5", "Test the TCP/SOCKS5 connection")}">Test</button>`,
-        ];
-        if (f.proto === "ssh" || f.proto === "winrm") {
-          actionBtns.push(
-            `<button type="button" class="btn btn-primary btn-xs" data-open-term="${escHtml(f.id)}">${t("Konsola", "Console")}</button>`
-          );
-          if (f.proto === "winrm" && f.has_password) {
-            actionBtns.push(
-              `<button type="button" class="btn btn-ghost btn-xs" data-quick-cmd="${escHtml(f.id)}" title="${t("Kopiuj polecenie auto-login", "Copy auto-login command")}">${t("Kopiuj PS", "Copy PS")}</button>`
-            );
-          }
-        } else if (f.proto === "http" || f.proto === "https") {
-          actionBtns.push(
-            `<a class="btn btn-primary btn-xs btn-link" href="/proxy/${escHtml(f.id)}/" target="_blank" rel="noopener">${t("Otwórz", "Open")}</a>`
-          );
-        } else if (f.proto === "rdp") {
-          actionBtns.push(
-            `<a class="btn btn-primary btn-xs btn-link" href="/api/forwards/${escHtml(f.id)}/rdp">${t("Pobierz .rdp", "Download .rdp")}</a>`
-          );
-          if (f.has_password) {
-            actionBtns.push(
-              `<button type="button" class="btn btn-ghost btn-xs" data-quick-cmd="${escHtml(f.id)}" title="${t("Kopiuj polecenie cmdkey + mstsc", "Copy cmdkey + mstsc command")}">${t("Kopiuj auto-login", "Copy auto-login")}</button>`
-            );
-          }
-        }
-        actionBtns.push(
-          `<button type="button" class="btn btn-ghost btn-xs" data-del-fwd="${escHtml(f.id)}">${t("Usuń", "Delete")}</button>`
-        );
-
-        return `
-          <tr data-row="${escHtml(f.id)}">
-            <td><span class="status-pill ${statusCls}"><span class="dot ${dotCls}"></span>${escHtml(statusText)}</span></td>
-            <td>
-              <strong>${escHtml(f.label)}</strong>
-              <div class="muted mono" style="font-size:11px;">${escHtml(f.slot_label)} · ${escHtml(f.proto.toUpperCase())}${credTag}</div>
-            </td>
-            <td class="mono">${escHtml(f.target_host)}:${f.target_port}${bannerHtml}${errHtml}</td>
-            <td>
-              <button type="button" class="inline-code-btn" data-copy="${localAddr}" title="${t("Kopiuj adres lokalny", "Copy local address")}">${localAddr}</button>
-            </td>
-            <td class="mono" style="font-size:12px;">
-              ${f.active_conns}${t(" akt. · ", " active · ")}${formatBytes(f.bytes_in)} / ${formatBytes(f.bytes_out)}
-            </td>
-            <td>
-              <button type="button" class="inline-code-btn" data-copy="${escHtml(f.client_cmd)}" title="${t("Kopiuj komendę klienta", "Copy client command")}">${escHtml(f.client_cmd)}</button>
-            </td>
-            <td class="col-actions"><div class="action-group">${actionBtns.join("")}</div></td>
-          </tr>`;
-      })
-      .join("");
-    const headers = fwdTbody.closest("table").tHead.rows[0].cells;
-    for (const row of fwdTbody.rows) {
-      Array.from(row.cells).forEach((cell, i) => { cell.dataset.title = headers[i].textContent; });
-    }
-    restoreFocus();
+    forwardUI.render(forwards);
   }
 
   function setTermStatus(label, kind = "waiting") {
@@ -674,18 +568,21 @@
     }
   }
 
+  let refreshRevision = 0;
   async function refreshAll() {
+    const revision = ++refreshRevision;
     try {
       const [st, sl, fw] = await Promise.all([
         apiFetch("/api/status"),
         apiFetch("/api/slots"),
         apiFetch("/api/forwards"),
       ]);
+      if (appView.hidden || revision !== refreshRevision) return;
       renderStatus(st);
       renderSlots(sl.slots || []);
       renderForwards(fw.forwards || []);
     } catch (err) {
-      if (err.message !== "Unauthorized") {
+      if (revision === refreshRevision && err.message !== "Unauthorized") {
         el("kpi-poll-state").textContent = t("Dane nieaktualne", "Data out of date");
       }
     }
@@ -809,26 +706,25 @@
     }
   });
 
-  fwdProtoSelect.addEventListener("change", () => {
-    const defPort = PROTO_DEFAULT_PORTS[fwdProtoSelect.value];
-    if (defPort) fwdPortInput.value = String(defPort);
-  });
-
   createFwdForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!fwdSlotSelect.value) {
       showToast(t("Najpierw utwórz aktywny slot", "Create a slot first"), true);
       return;
     }
+    if (createFwdForm.hasAttribute("aria-busy")) return;
+    createFwdForm.setAttribute("aria-busy", "true");
+    const submit = createFwdForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
     try {
-      const res = await apiFetch("/api/forwards", {
+      await apiFetch("/api/forwards", {
         method: "POST",
         body: JSON.stringify({
           slot_id: fwdSlotSelect.value,
-          label: fwdLabelInput.value.trim(),
+          label: fwdLabelInput.value.trim() || fwdHostInput.value.trim().slice(0, 64),
           target_host: fwdHostInput.value.trim(),
-          target_port: Number(fwdPortInput.value),
-          proto: fwdProtoSelect.value,
+          target_port: 3389,
+          proto: "rdp",
           username: fwdUserInput.value.trim(),
           password: fwdPassInput.value,
         }),
@@ -837,17 +733,13 @@
       fwdHostInput.value = "";
       fwdUserInput.value = "";
       fwdPassInput.value = "";
-      const fwd = res.forward;
-      if (fwd.probe_ok === true) {
-        showToast(`${t("Forward OK (", "Forward OK (")}${fwd.probe_ms} ms) ${t("na", "on")} 127.0.0.1:${fwd.local_port}`);
-      } else if (fwd.probe_ok === false) {
-        showToast(`${t("Dodano forward, ale brak odpowiedzi: ", "Forward created, no response: ")}${forwardError(fwd.last_error) || "timeout"}`, true);
-      } else {
-        showToast(`${t("Dodano forward na ", "Forward created at ")}127.0.0.1:${fwd.local_port}`);
-      }
+      showToast(t("Dodano host. Wybierz usługę w tabeli.", "Host added. Choose a service in the table."));
       refreshAll();
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      createFwdForm.removeAttribute("aria-busy");
+      submit.disabled = fwdSlotSelect.disabled;
     }
   });
 
@@ -894,6 +786,8 @@
     }
     const delBtn = e.target.closest("[data-del-fwd]");
     if (delBtn) {
+      const entry = cachedForwards.find(f => f.id === delBtn.dataset.delFwd);
+      if (!entry || !confirm(t(`Usunąć host „${entry.label}” i jego usługi?`, `Delete host “${entry.label}” and its services?`))) return;
       try {
         await apiFetch(`/api/forwards/${delBtn.dataset.delFwd}`, { method: "DELETE" });
         showToast(t("Usunięto forward", "Forward removed"));
