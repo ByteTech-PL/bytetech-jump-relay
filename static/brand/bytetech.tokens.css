@@ -1,0 +1,25 @@
+/* ByteTech HexShield v1.0. Shared constants; keep in sync with bytetech.tokens.json. */
+:root{
+  --bt-void:#050811;--bt-surface:#0B1526;--bt-surface-raised:#122039;
+  --bt-red:#FF254B;--bt-blue:#1260FF;--bt-cyan:#00DDFB;--bt-white:#F2F6FC;
+  --bt-muted:#A8B7CB;--bt-border:#26384F;--bt-focus:#00DDFB;
+  --bt-font-brand:"Exo 2",Arial,sans-serif;--bt-font-ui:Inter,Arial,sans-serif;
+  --bt-font-code:"JetBrains Mono",Consolas,monospace;
+  --bt-net-a:#00DDFB;--bt-net-b:#1260FF;--bt-ai-a:#FF36C4;--bt-ai-b:#A855F7;
+  --bt-core-a:#FFE07A;--bt-core-b:#FFB800;--bt-ops-a:#91FF59;--bt-ops-b:#22C55E;
+  --bt-sec-a:#FF254B;--bt-sec-b:#1260FF;--bt-jeff-a:#C084FC;--bt-jeff-b:#7928FF;
+  --bt-accent:#00DDFB;--bt-accent-secondary:#1260FF;--bt-accent-ink:#050811;
+  --bt-gradient:linear-gradient(110deg,#FF254B 0%,#FF254B 18%,#00DDFB 65%,#1260FF 100%);
+  --bt-space-1:4px;--bt-space-2:8px;--bt-space-3:12px;--bt-space-4:16px;
+  --bt-space-5:24px;--bt-space-6:32px;--bt-space-7:48px;--bt-space-8:64px;--bt-space-9:96px;
+  --bt-radius-sm:6px;--bt-radius-md:12px;--bt-radius-lg:20px;
+  --bt-max-width:1200px;--bt-fast:160ms;--bt-normal:240ms;--bt-loop:8s;
+  --bt-ease:cubic-bezier(.22,1,.36,1);--bt-shadow:0 20px 70px #0005;
+}
+[data-bt-branch="primary"]{--bt-accent:var(--bt-cyan);--bt-accent-secondary:var(--bt-blue)}
+[data-bt-branch="net"]{--bt-accent:var(--bt-net-a);--bt-accent-secondary:var(--bt-net-b)}
+[data-bt-branch="ai"]{--bt-accent:var(--bt-ai-a);--bt-accent-secondary:var(--bt-ai-b)}
+[data-bt-branch="core"]{--bt-accent:var(--bt-core-a);--bt-accent-secondary:var(--bt-core-b)}
+[data-bt-branch="ops"]{--bt-accent:var(--bt-ops-a);--bt-accent-secondary:var(--bt-ops-b)}
+[data-bt-branch="sec"]{--bt-accent:var(--bt-sec-a);--bt-accent-secondary:var(--bt-sec-b)}
+[data-bt-branch="jeff"]{--bt-accent:var(--bt-jeff-a);--bt-accent-secondary:var(--bt-jeff-b)}

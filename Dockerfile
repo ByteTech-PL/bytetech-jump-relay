@@ -1,23 +1,53 @@
-FROM alpine:3.21
+FROM python:3.12-slim
 
-RUN apk add --no-cache openssh-server bash python3 ca-certificates curl \
-  && adduser -D -s /sbin/nologin relay \
-  && sed -i 's/^relay:!/relay:*/' /etc/shadow \
-  && mkdir -p /home/relay/.ssh /run/sshd /run/relay /srv/www \
-  && chown -R relay:relay /home/relay/.ssh \
-  && chmod 700 /home/relay/.ssh \
-  && curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" -o /usr/local/bin/cloudflared \
-  && chmod +x /usr/local/bin/cloudflared
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        openssh-server \
+        curl \
+        iproute2 \
+        net-tools \
+        procps \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install cloudflared (latest amd64 binary)
+RUN curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+        -o /usr/local/bin/cloudflared \
+    && chmod +x /usr/local/bin/cloudflared \
+    && cloudflared --version
+
+RUN pip install --no-cache-dir \
+        fastapi \
+        "uvicorn[standard]" \
+        websockets \
+        itsdangerous
+
+RUN useradd -m -s /bin/sh relay \
+    && usermod -p '*' relay \
+    && mkdir -p /home/relay/.ssh /run/sshd /run/relay /data /app/static \
+    && touch /home/relay/.ssh/authorized_keys \
+    && chmod 700 /home/relay/.ssh \
+    && chmod 600 /home/relay/.ssh/authorized_keys \
+    && chown -R relay:relay /home/relay/.ssh
+
+WORKDIR /app
 
 COPY sshd_config /usr/local/etc/sshd_config
-COPY ws_bridge.py /usr/local/bin/ws_bridge.py
+COPY app.py /app/app.py
+COPY static /app/static
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-COPY www /srv/www
 
-RUN sed -i 's/\r$//' /usr/local/etc/sshd_config /usr/local/bin/ws_bridge.py /usr/local/bin/entrypoint.sh /srv/www/ps_template.ps1 /srv/www/index.html \
-  && chmod 644 /usr/local/etc/sshd_config /srv/www/index.html /srv/www/ps_template.ps1 \
-  && chmod +x /usr/local/bin/ws_bridge.py /usr/local/bin/entrypoint.sh
+# Normalize line endings & ensure sshd_config compatibility with installed OpenSSH version
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh /usr/local/etc/sshd_config \
+    && chmod +x /usr/local/bin/entrypoint.sh \
+    && ssh-keygen -A \
+    && ( /usr/sbin/sshd -t -f /usr/local/etc/sshd_config 2>/dev/null \
+         || ( sed -i '/^PerSourcePenalties /d' /usr/local/etc/sshd_config \
+              && /usr/sbin/sshd -t -f /usr/local/etc/sshd_config ) )
 
-EXPOSE 1080 13389 15985 12222 2080 23389 25985 22222 3080 33389 35985 32222
+EXPOSE 8080 14000-14049
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -1,0 +1,1428 @@
+import asyncio
+import ipaddress
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import hmac
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from pydantic import BaseModel, Field
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("bt-jump-relay")
+
+BASE_DIR = Path("/app")
+STATIC_DIR = BASE_DIR / "static"
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+STATE_FILE = DATA_DIR / "state.json"
+SECRET_FILE = DATA_DIR / ".session_secret"
+AUTH_KEYS_FILE = Path("/home/relay/.ssh/authorized_keys")
+SSHD_PID_FILE = Path("/run/sshd/sshd.pid")
+
+SLOT_PORT_START = 14000
+SLOT_COUNT = 8  # 14000..14031 (8 * 4)
+FWD_PORT_START = 14032
+FWD_PORT_END = 14049  # inclusive (18 ports)
+
+SESSION_COOKIE = "bt_relay_session"
+SESSION_MAX_AGE = 7 * 24 * 3600
+
+ENABLE_CLOUDFLARED = os.environ.get("ENABLE_CLOUDFLARED", "true").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+RAW_UI_PASSWORD = os.environ.get("RELAY_UI_PASSWORD", "")
+if not RAW_UI_PASSWORD:
+    RAW_UI_PASSWORD = secrets.token_urlsafe(12)
+    logger.warning(
+        "RELAY_UI_PASSWORD was empty; generated one-time session password: %s",
+        RAW_UI_PASSWORD,
+    )
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _load_or_create_secret() -> str:
+    env_secret = os.environ.get("SESSION_SECRET", "").strip()
+    if env_secret:
+        return env_secret
+    if SECRET_FILE.exists():
+        val = SECRET_FILE.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    val = secrets.token_hex(32)
+    SECRET_FILE.write_text(val, encoding="utf-8")
+    try:
+        os.chmod(SECRET_FILE, 0o600)
+    except OSError:
+        pass
+    return val
+
+
+SERIALIZER = URLSafeTimedSerializer(_load_or_create_secret(), salt="bt-jump-relay-auth")
+TRYCF_RE = re.compile(
+    r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.trycloudflare\.com", re.IGNORECASE
+)
+SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9.\-_:]+$")
+VALID_PROTOS = {"tcp", "ssh", "rdp", "winrm", "http", "https"}
+
+
+@dataclass
+class SlotRuntime:
+    websockets: List[WebSocket] = field(default_factory=list)
+    bytes_in: int = 0
+    bytes_out: int = 0
+    connected_since: Optional[float] = None
+    last_seen: Optional[float] = None
+    client_ip: Optional[str] = None
+
+
+@dataclass
+class ForwardRuntime:
+    server: Optional[asyncio.AbstractServer] = None
+    active_conns: int = 0
+    bytes_in: int = 0
+    bytes_out: int = 0
+    last_error: Optional[str] = None
+
+
+class RelayState:
+    def __init__(self) -> None:
+        self.slots: Dict[str, Dict[str, Any]] = {}
+        self.forwards: Dict[str, Dict[str, Any]] = {}
+        self.slot_rt: Dict[str, SlotRuntime] = {}
+        self.fwd_rt: Dict[str, ForwardRuntime] = {}
+        self.cloudflared_url: Optional[str] = None
+        self.cloudflared_status: str = "disabled" if not ENABLE_CLOUDFLARED else "starting"
+        self.cloudflared_error: Optional[str] = None
+        self.cloudflared_proc: Optional[asyncio.subprocess.Process] = None
+        self.cloudflared_task: Optional[asyncio.Task] = None
+        self.started_at: float = time.time()
+        self.lock = asyncio.Lock()
+
+    def load(self) -> None:
+        if not STATE_FILE.exists():
+            return
+        try:
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            self.slots = data.get("slots", {})
+            self.forwards = data.get("forwards", {})
+            for sid in self.slots:
+                self.slot_rt.setdefault(sid, SlotRuntime())
+            for fid in self.forwards:
+                self.fwd_rt.setdefault(fid, ForwardRuntime())
+        except Exception as exc:
+            logger.error("Failed to load state file: %s", exc)
+
+    def save(self) -> None:
+        payload = {
+            "slots": self.slots,
+            "forwards": self.forwards,
+        }
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(STATE_FILE)
+
+
+STATE = RelayState()
+
+
+def _sync_authorized_keys() -> None:
+    lines: List[str] = []
+    for slot in STATE.slots.values():
+        if slot.get("status") == "revoked":
+            continue
+        pub = (slot.get("public_key") or "").strip()
+        if not pub:
+            continue
+        parts = pub.split()
+        if len(parts) < 2:
+            continue
+        key_body = f"{parts[0]} {parts[1]}"
+        ports = slot["ports"]
+        opts = ",".join(
+            [
+                "no-pty",
+                "no-agent-forwarding",
+                "no-X11-forwarding",
+                "no-user-rc",
+                f'permitlisten="0.0.0.0:{ports["socks"]}"',
+                f'permitlisten="0.0.0.0:{ports["rdp"]}"',
+                f'permitlisten="0.0.0.0:{ports["winrm"]}"',
+                f'permitlisten="0.0.0.0:{ports["ssh"]}"',
+            ]
+        )
+        sid = slot["id"]
+        lines.append(f"{opts} {key_body} bt-relay-slot={sid}")
+
+    content = ("\n".join(lines) + "\n") if lines else ""
+    AUTH_KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = AUTH_KEYS_FILE.with_suffix(".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    shutil.chown(tmp, user="relay", group="relay")
+    tmp.replace(AUTH_KEYS_FILE)
+
+
+def _generate_ed25519(slot_id: str) -> Tuple[str, str]:
+    with tempfile.TemporaryDirectory(prefix="bt-relay-key-") as td:
+        key_path = Path(td) / "id_ed25519"
+        cmd = [
+            "ssh-keygen",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            f"bt-relay-slot-{slot_id}",
+            "-f",
+            str(key_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"ssh-keygen failed: {res.stderr.strip()}")
+        priv = key_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        pub = key_path.with_suffix(".pub").read_text(encoding="utf-8").strip()
+        return priv, pub
+
+
+def _get_listening_ports() -> Dict[int, List[int]]:
+    """Return mapping of listening TCP port -> list of PIDs holding it."""
+    result: Dict[int, List[int]] = {}
+    try:
+        out = subprocess.check_output(
+            ["ss", "-tlnpH"], stderr=subprocess.DEVNULL, text=True, timeout=3
+        )
+    except Exception:
+        return result
+
+    for line in out.splitlines():
+        cols = line.split()
+        if len(cols) < 4:
+            continue
+        local_addr = cols[3]
+        if ":" not in local_addr:
+            continue
+        port_str = local_addr.rsplit(":", 1)[-1]
+        if not port_str.isdigit():
+            continue
+        port = int(port_str)
+        pids = [int(m) for m in re.findall(r"pid=(\d+)", line)]
+        existing = result.setdefault(port, [])
+        for pid in pids:
+            if pid not in existing:
+                existing.append(pid)
+    return result
+
+
+def _read_sshd_master_pid() -> Optional[int]:
+    if not SSHD_PID_FILE.exists():
+        return None
+    try:
+        return int(SSHD_PID_FILE.read_text(encoding="utf-8").strip())
+    except Exception:
+        return None
+
+
+def _kill_sshd_for_ports(ports: List[int]) -> List[int]:
+    master_pid = _read_sshd_master_pid()
+    my_pid = os.getpid()
+    port_map = _get_listening_ports()
+    targets: set[int] = set()
+    for p in ports:
+        for pid in port_map.get(p, []):
+            if pid in (1, my_pid) or (master_pid and pid == master_pid):
+                continue
+            targets.add(pid)
+
+    killed: List[int] = []
+    for pid in targets:
+        try:
+            cmdline = Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8", errors="ignore")
+            if "sshd" not in cmdline:
+                continue
+            os.kill(pid, signal.SIGTERM)
+            killed.append(pid)
+        except ProcessLookupError:
+            continue
+        except Exception as exc:
+            logger.warning("Failed to terminate pid %s: %s", pid, exc)
+
+    if killed:
+        time.sleep(0.15)
+        for pid in killed:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except Exception:
+                pass
+    return killed
+
+
+def _allocate_slot_index() -> int:
+    used = {
+        int(s["slot_index"])
+        for s in STATE.slots.values()
+        if s.get("status") != "revoked"
+    }
+    for idx in range(SLOT_COUNT):
+        if idx not in used:
+            return idx
+    raise HTTPException(
+        status_code=409,
+        detail=f"Brak wolnych slotow (limit: {SLOT_COUNT}). Usun lub zakoncz nieuzywany slot.",
+    )
+
+
+def _allocate_forward_port() -> int:
+    used = {int(f["local_port"]) for f in STATE.forwards.values()}
+    for port in range(FWD_PORT_START, FWD_PORT_END + 1):
+        if port not in used:
+            return port
+    raise HTTPException(
+        status_code=409,
+        detail=f"Brak wolnych portow forwardera ({FWD_PORT_START}-{FWD_PORT_END}).",
+    )
+
+
+def _is_authenticated(request: Request) -> bool:
+    cookie = request.cookies.get(SESSION_COOKIE)
+    if not cookie:
+        return False
+    try:
+        data = SERIALIZER.loads(cookie, max_age=SESSION_MAX_AGE)
+        return data.get("auth") is True
+    except (BadSignature, SignatureExpired):
+        return False
+
+
+def _require_auth(request: Request) -> None:
+    if not _is_authenticated(request):
+        raise HTTPException(status_code=401, detail="Wymagane logowanie.")
+
+
+def _public_base_url(request: Request) -> str:
+    if STATE.cloudflared_url:
+        return STATE.cloudflared_url.rstrip("/")
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}".rstrip("/")
+
+
+def _client_ip_from_ws(ws: WebSocket) -> str:
+    cf_ip = ws.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
+    xff = ws.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    if ws.client:
+        return ws.client.host
+    return "unknown"
+
+
+def _build_client_cmd(proto: str, port: int, label: str) -> str:
+    if proto == "ssh":
+        return f"ssh -p {port} user@127.0.0.1"
+    if proto == "rdp":
+        return f"mstsc /v:127.0.0.1:{port}"
+    if proto == "winrm":
+        return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential (Get-Credential)"
+    if proto == "https":
+        return f"https://127.0.0.1:{port}"
+    if proto == "http":
+        return f"http://127.0.0.1:{port}"
+    return f"127.0.0.1:{port}"
+
+
+def _build_ps_command(base_url: str, token: str) -> str:
+    return f'(curl.exe -sk "{base_url}/s/{token}") -join "`n" | iex'
+
+
+def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], base_url: str) -> Dict[str, Any]:
+    sid = slot["id"]
+    rt = STATE.slot_rt.setdefault(sid, SlotRuntime())
+    ports = slot["ports"]
+    listening = {
+        name: (port in listening_map) for name, port in ports.items()
+    }
+    ws_count = len(rt.websockets)
+    any_port_up = any(listening.values())
+    if slot.get("status") == "revoked":
+        status = "revoked"
+    elif ws_count > 0 or any_port_up:
+        status = "online"
+    else:
+        status = "waiting"
+
+    now = time.time()
+    uptime_sec = None
+    if status == "online" and rt.connected_since:
+        uptime_sec = max(0, int(now - rt.connected_since))
+
+    token = slot["token"]
+    script_url = f"{base_url}/s/{token}"
+    ps_cmd = _build_ps_command(base_url, token)
+
+    return {
+        "id": sid,
+        "slot_index": slot["slot_index"],
+        "label": slot.get("label") or f"Slot {slot['slot_index'] + 1}",
+        "status": status,
+        "ports": ports,
+        "listening": listening,
+        "ws_count": ws_count,
+        "bytes_in": rt.bytes_in,
+        "bytes_out": rt.bytes_out,
+        "client_ip": rt.client_ip,
+        "connected_since": rt.connected_since,
+        "last_seen": rt.last_seen,
+        "uptime_sec": uptime_sec,
+        "created_at": slot.get("created_at"),
+        "revoked_at": slot.get("revoked_at"),
+        "script_url": script_url,
+        "ps_command": ps_cmd,
+    }
+
+
+async def _socks5_connect(
+    socks_port: int, target_host: str, target_port: int
+) -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection("127.0.0.1", socks_port), timeout=8
+    )
+    try:
+        # Greeting: VER=5, NMETHODS=1, NO_AUTH=0
+        writer.write(b"\x05\x01\x00")
+        await writer.drain()
+        choice = await asyncio.wait_for(reader.readexactly(2), timeout=8)
+        if choice != b"\x05\x00":
+            raise RuntimeError(f"SOCKS5 auth rejected: {choice!r}")
+
+        try:
+            ip_obj = ipaddress.ip_address(target_host)
+            if ip_obj.version == 4:
+                addr_bytes = b"\x01" + ip_obj.packed
+            else:
+                addr_bytes = b"\x04" + ip_obj.packed
+        except ValueError:
+            host_b = target_host.encode("idna")
+            if len(host_b) > 255:
+                raise RuntimeError("Target hostname too long for SOCKS5")
+            addr_bytes = b"\x03" + bytes([len(host_b)]) + host_b
+
+        req = b"\x05\x01\x00" + addr_bytes + target_port.to_bytes(2, "big")
+        writer.write(req)
+        await writer.drain()
+
+        hdr = await asyncio.wait_for(reader.readexactly(4), timeout=12)
+        if hdr[0] != 0x05 or hdr[1] != 0x00:
+            raise RuntimeError(f"SOCKS5 CONNECT failed (rep=0x{hdr[1]:02x})")
+        atyp = hdr[3]
+        if atyp == 0x01:
+            await reader.readexactly(6)  # 4 IPv4 + 2 port
+        elif atyp == 0x04:
+            await reader.readexactly(18)  # 16 IPv6 + 2 port
+        elif atyp == 0x03:
+            ln = (await reader.readexactly(1))[0]
+            await reader.readexactly(ln + 2)
+        else:
+            raise RuntimeError(f"SOCKS5 invalid ATYP=0x{atyp:02x}")
+        return reader, writer
+    except Exception:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+        raise
+
+
+async def _start_forward_server(fwd: Dict[str, Any]) -> None:
+    fid = fwd["id"]
+    slot_id = fwd["slot_id"]
+    local_port = int(fwd["local_port"])
+    target_host = fwd["target_host"]
+    target_port = int(fwd["target_port"])
+
+    rt = STATE.fwd_rt.setdefault(fid, ForwardRuntime())
+    if rt.server is not None:
+        rt.server.close()
+        try:
+            await rt.server.wait_closed()
+        except Exception:
+            pass
+        rt.server = None
+
+    async def handle_client(
+        c_reader: asyncio.StreamReader, c_writer: asyncio.StreamWriter
+    ) -> None:
+        slot = STATE.slots.get(slot_id)
+        if not slot or slot.get("status") == "revoked":
+            c_writer.close()
+            return
+        socks_port = int(slot["ports"]["socks"])
+        rt.active_conns += 1
+        u_writer: Optional[asyncio.StreamWriter] = None
+        try:
+            u_reader, u_writer = await _socks5_connect(socks_port, target_host, target_port)
+            rt.last_error = None
+
+            async def pump(
+                src: asyncio.StreamReader, dst: asyncio.StreamWriter, is_in: bool
+            ) -> None:
+                while True:
+                    chunk = await src.read(65536)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    await dst.drain()
+                    if is_in:
+                        rt.bytes_in += len(chunk)
+                    else:
+                        rt.bytes_out += len(chunk)
+                try:
+                    dst.write_eof()
+                except Exception:
+                    pass
+
+            t1 = asyncio.create_task(pump(c_reader, u_writer, True))
+            t2 = asyncio.create_task(pump(u_reader, c_writer, False))
+            await asyncio.gather(t1, t2, return_exceptions=True)
+        except Exception as exc:
+            rt.last_error = str(exc)
+            logger.debug("Forward %s (%s:%s) error: %s", fid, target_host, target_port, exc)
+        finally:
+            rt.active_conns = max(0, rt.active_conns - 1)
+            for w in (c_writer, u_writer):
+                if w is not None:
+                    w.close()
+                    try:
+                        await w.wait_closed()
+                    except Exception:
+                        pass
+
+    server = await asyncio.start_server(handle_client, "0.0.0.0", local_port)
+    rt.server = server
+    logger.info(
+        "Forward %s started: 0.0.0.0:%d -> slot %s SOCKS5 -> %s:%d",
+        fid,
+        local_port,
+        slot_id,
+        target_host,
+        target_port,
+    )
+
+
+async def _stop_forward_server(fid: str) -> None:
+    rt = STATE.fwd_rt.get(fid)
+    if rt and rt.server is not None:
+        rt.server.close()
+        try:
+            await rt.server.wait_closed()
+        except Exception:
+            pass
+        rt.server = None
+
+
+async def _kill_slot_internal(slot_id: str) -> Dict[str, Any]:
+    slot = STATE.slots.get(slot_id)
+    if not slot:
+        raise HTTPException(status_code=404, detail="Nie znaleziono slotu.")
+
+    slot["status"] = "revoked"
+    slot["revoked_at"] = time.time()
+    _sync_authorized_keys()
+
+    rt = STATE.slot_rt.setdefault(slot_id, SlotRuntime())
+    ws_list = list(rt.websockets)
+    rt.websockets.clear()
+    for ws in ws_list:
+        try:
+            await ws.close(code=4001, reason="revoked")
+        except Exception:
+            pass
+
+    ports = list(slot["ports"].values())
+    killed_pids = _kill_sshd_for_ports(ports)
+
+    stopped_fwds: List[str] = []
+    for fid, fwd in list(STATE.forwards.items()):
+        if fwd.get("slot_id") == slot_id:
+            await _stop_forward_server(fid)
+            stopped_fwds.append(fid)
+
+    STATE.save()
+    return {
+        "slot_id": slot_id,
+        "status": "revoked",
+        "closed_ws": len(ws_list),
+        "killed_pids": killed_pids,
+        "stopped_forwards": stopped_fwds,
+    }
+
+
+async def _run_cloudflared_loop() -> None:
+    backoff = 2
+    while True:
+        STATE.cloudflared_status = "starting"
+        STATE.cloudflared_url = None
+        STATE.cloudflared_error = None
+        proc: Optional[asyncio.subprocess.Process] = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "/usr/local/bin/cloudflared",
+                "tunnel",
+                "--no-autoupdate",
+                "--url",
+                "http://127.0.0.1:8080",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            STATE.cloudflared_proc = proc
+
+            async def watch_stream(stream: Optional[asyncio.StreamReader]) -> None:
+                if stream is None:
+                    return
+                while True:
+                    line = await stream.readline()
+                    if not line:
+                        break
+                    text = line.decode("utf-8", errors="ignore").strip()
+                    match = TRYCF_RE.search(text)
+                    if match:
+                        url = match.group(0).rstrip("/")
+                        if url.lower() == "https://api.trycloudflare.com":
+                            continue
+                        if STATE.cloudflared_url != url:
+                            STATE.cloudflared_url = url
+                            STATE.cloudflared_status = "online"
+                            STATE.cloudflared_error = None
+                            logger.info("Cloudflare Quick Tunnel active: %s", url)
+                    elif "ERR" in text or "error" in text.lower():
+                        if STATE.cloudflared_status != "online":
+                            STATE.cloudflared_error = text[-240:]
+
+            await asyncio.gather(
+                watch_stream(proc.stdout),
+                watch_stream(proc.stderr),
+            )
+            rc = await proc.wait()
+            STATE.cloudflared_proc = None
+            STATE.cloudflared_status = "reconnecting"
+            STATE.cloudflared_url = None
+            STATE.cloudflared_error = f"cloudflared exited with code {rc}"
+            logger.warning("cloudflared exited with code %s, restarting in %ds", rc, backoff)
+        except asyncio.CancelledError:
+            if proc is not None and proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=4)
+                except asyncio.TimeoutError:
+                    proc.kill()
+            STATE.cloudflared_proc = None
+            STATE.cloudflared_status = "stopped"
+            raise
+        except Exception as exc:
+            STATE.cloudflared_status = "error"
+            STATE.cloudflared_error = str(exc)
+            logger.error("cloudflared supervisor error: %s", exc)
+
+        await asyncio.sleep(backoff)
+        backoff = min(backoff * 2, 30)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    STATE.load()
+    _sync_authorized_keys()
+    # Restart persisted forwards for non-revoked slots
+    for fid, fwd in list(STATE.forwards.items()):
+        slot = STATE.slots.get(fwd.get("slot_id", ""))
+        if slot and slot.get("status") != "revoked":
+            try:
+                await _start_forward_server(fwd)
+            except Exception as exc:
+                logger.error("Failed to restore forward %s: %s", fid, exc)
+
+    if ENABLE_CLOUDFLARED:
+        STATE.cloudflared_task = asyncio.create_task(_run_cloudflared_loop())
+    logger.info("ByteTech Jump Relay ready on :8080 (slots 14000-14031, forwards 14032-14049)")
+    try:
+        yield
+    finally:
+        if STATE.cloudflared_task:
+            STATE.cloudflared_task.cancel()
+            try:
+                await STATE.cloudflared_task
+            except asyncio.CancelledError:
+                pass
+        for fid in list(STATE.fwd_rt.keys()):
+            await _stop_forward_server(fid)
+
+
+app = FastAPI(title="ByteTech Jump Relay", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class LoginBody(BaseModel):
+    password: str
+
+
+class CreateSlotBody(BaseModel):
+    label: str = Field(default="", max_length=64)
+
+
+class CreateForwardBody(BaseModel):
+    slot_id: str
+    label: str = Field(default="", max_length=64)
+    target_host: str = Field(min_length=1, max_length=255)
+    target_port: int = Field(ge=1, le=65535)
+    proto: str = Field(default="tcp")
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/favicon.ico")
+async def favicon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "brand" / "favicon.ico")
+
+
+@app.get("/api/health")
+async def api_health() -> Dict[str, Any]:
+    return {
+        "ok": True,
+        "service": "bt-jump-relay",
+        "uptime_sec": int(time.time() - STATE.started_at),
+        "cloudflared_enabled": ENABLE_CLOUDFLARED,
+        "cloudflared_status": STATE.cloudflared_status,
+        "cloudflared_url": STATE.cloudflared_url,
+    }
+
+
+@app.post("/api/login")
+async def api_login(body: LoginBody, request: Request) -> JSONResponse:
+    if not hmac.compare_digest(body.password, RAW_UI_PASSWORD):
+        raise HTTPException(status_code=401, detail="Nieprawidlowe haslo.")
+    token = SERIALIZER.dumps({"auth": True, "ts": time.time()})
+    resp = JSONResponse({"ok": True})
+    is_https = (
+        request.headers.get("x-forwarded-proto", "").lower() == "https"
+        or request.url.scheme == "https"
+    )
+    resp.set_cookie(
+        key=SESSION_COOKIE,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        max_age=SESSION_MAX_AGE,
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/logout")
+async def api_logout() -> JSONResponse:
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(key=SESSION_COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/me")
+async def api_me(request: Request) -> Dict[str, Any]:
+    return {"authenticated": _is_authenticated(request)}
+
+
+@app.get("/api/status")
+async def api_status(request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    listening_map = _get_listening_ports()
+    active_slots = [s for s in STATE.slots.values() if s.get("status") != "revoked"]
+    online_slots = sum(
+        1
+        for s in active_slots
+        if len(STATE.slot_rt.setdefault(s["id"], SlotRuntime()).websockets) > 0
+        or any(p in listening_map for p in s["ports"].values())
+    )
+    running_fwds = sum(
+        1
+        for rt in STATE.fwd_rt.values()
+        if rt.server is not None and rt.server.is_serving()
+    )
+    return {
+        "ok": True,
+        "uptime_sec": int(time.time() - STATE.started_at),
+        "cloudflared_enabled": ENABLE_CLOUDFLARED,
+        "cloudflared_status": STATE.cloudflared_status,
+        "cloudflared_url": STATE.cloudflared_url,
+        "cloudflared_error": STATE.cloudflared_error,
+        "public_url": _public_base_url(request),
+        "slot_count": len(active_slots),
+        "slot_limit": SLOT_COUNT,
+        "slots_online": online_slots,
+        "forward_count": len(STATE.forwards),
+        "forwards_running": running_fwds,
+        "slot_port_range": f"{SLOT_PORT_START}-{SLOT_PORT_START + SLOT_COUNT * 4 - 1}",
+        "forward_port_range": f"{FWD_PORT_START}-{FWD_PORT_END}",
+    }
+
+
+@app.get("/api/slots")
+async def api_list_slots(request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    listening_map = _get_listening_ports()
+    base_url = _public_base_url(request)
+    items = [
+        _serialize_slot(s, listening_map, base_url)
+        for s in sorted(STATE.slots.values(), key=lambda x: x["slot_index"])
+    ]
+    return {"slots": items, "public_url": base_url}
+
+
+@app.post("/api/slots")
+async def api_create_slot(body: CreateSlotBody, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    async with STATE.lock:
+        idx = _allocate_slot_index()
+        slot_id = secrets.token_hex(4)
+        token = secrets.token_urlsafe(18)
+        base_port = SLOT_PORT_START + idx * 4
+        ports = {
+            "socks": base_port,
+            "rdp": base_port + 1,
+            "winrm": base_port + 2,
+            "ssh": base_port + 3,
+        }
+        priv, pub = _generate_ed25519(slot_id)
+        label = body.label.strip() or f"Slot {idx + 1}"
+        slot = {
+            "id": slot_id,
+            "slot_index": idx,
+            "label": label,
+            "token": token,
+            "ports": ports,
+            "private_key": priv,
+            "public_key": pub,
+            "status": "waiting",
+            "created_at": time.time(),
+            "revoked_at": None,
+        }
+        STATE.slots[slot_id] = slot
+        STATE.slot_rt[slot_id] = SlotRuntime()
+        _sync_authorized_keys()
+        STATE.save()
+
+    listening_map = _get_listening_ports()
+    return {
+        "slot": _serialize_slot(slot, listening_map, _public_base_url(request))
+    }
+
+
+@app.post("/api/slots/{slot_id}/kill")
+async def api_kill_slot(slot_id: str, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    async with STATE.lock:
+        res = await _kill_slot_internal(slot_id)
+    return {"ok": True, **res}
+
+
+@app.post("/api/kill-all")
+async def api_kill_all(request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    results: List[Dict[str, Any]] = []
+    async with STATE.lock:
+        for sid, slot in list(STATE.slots.items()):
+            if slot.get("status") != "revoked":
+                results.append(await _kill_slot_internal(sid))
+        for fid in list(STATE.fwd_rt.keys()):
+            await _stop_forward_server(fid)
+    return {"ok": True, "killed": results}
+
+
+@app.delete("/api/slots/{slot_id}")
+async def api_delete_slot(slot_id: str, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    async with STATE.lock:
+        if slot_id not in STATE.slots:
+            raise HTTPException(status_code=404, detail="Nie znaleziono slotu.")
+        await _kill_slot_internal(slot_id)
+        for fid, fwd in list(STATE.forwards.items()):
+            if fwd.get("slot_id") == slot_id:
+                await _stop_forward_server(fid)
+                STATE.forwards.pop(fid, None)
+                STATE.fwd_rt.pop(fid, None)
+        STATE.slots.pop(slot_id, None)
+        STATE.slot_rt.pop(slot_id, None)
+        _sync_authorized_keys()
+        STATE.save()
+    return {"ok": True, "deleted": slot_id}
+
+
+@app.get("/api/forwards")
+async def api_list_forwards(request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    items: List[Dict[str, Any]] = []
+    for fid, fwd in sorted(STATE.forwards.items(), key=lambda kv: kv[1]["local_port"]):
+        rt = STATE.fwd_rt.setdefault(fid, ForwardRuntime())
+        slot = STATE.slots.get(fwd["slot_id"])
+        running = rt.server is not None and rt.server.is_serving()
+        items.append(
+            {
+                "id": fid,
+                "slot_id": fwd["slot_id"],
+                "slot_label": slot.get("label", fwd["slot_id"]) if slot else "(usuniety)",
+                "slot_status": slot.get("status", "revoked") if slot else "revoked",
+                "label": fwd.get("label") or f"{fwd['target_host']}:{fwd['target_port']}",
+                "target_host": fwd["target_host"],
+                "target_port": fwd["target_port"],
+                "local_port": fwd["local_port"],
+                "proto": fwd["proto"],
+                "running": running,
+                "active_conns": rt.active_conns,
+                "bytes_in": rt.bytes_in,
+                "bytes_out": rt.bytes_out,
+                "last_error": rt.last_error,
+                "client_cmd": _build_client_cmd(fwd["proto"], fwd["local_port"], fwd.get("label", "")),
+            }
+        )
+    return {"forwards": items}
+
+
+@app.post("/api/forwards")
+async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    target_host = body.target_host.strip()
+    if not SAFE_HOST_RE.match(target_host):
+        raise HTTPException(status_code=400, detail="Nieprawidlowy adres docelowy.")
+    proto = body.proto.strip().lower()
+    if proto not in VALID_PROTOS:
+        raise HTTPException(status_code=400, detail=f"Nieobslugiwany protokol: {proto}")
+
+    async with STATE.lock:
+        slot = STATE.slots.get(body.slot_id)
+        if not slot or slot.get("status") == "revoked":
+            raise HTTPException(status_code=400, detail="Wybrany slot nie istnieje lub zostal zakonczony (KILL).")
+        local_port = _allocate_forward_port()
+        fid = secrets.token_hex(4)
+        fwd = {
+            "id": fid,
+            "slot_id": body.slot_id,
+            "label": body.label.strip() or f"{target_host}:{body.target_port}",
+            "target_host": target_host,
+            "target_port": int(body.target_port),
+            "local_port": local_port,
+            "proto": proto,
+            "created_at": time.time(),
+        }
+        STATE.forwards[fid] = fwd
+        STATE.fwd_rt[fid] = ForwardRuntime()
+        try:
+            await _start_forward_server(fwd)
+        except Exception as exc:
+            STATE.forwards.pop(fid, None)
+            STATE.fwd_rt.pop(fid, None)
+            raise HTTPException(status_code=500, detail=f"Nie udalo sie uruchomic listenera: {exc}")
+        STATE.save()
+
+    return {
+        "forward": {
+            **fwd,
+            "slot_label": slot.get("label", body.slot_id),
+            "running": True,
+            "active_conns": 0,
+            "bytes_in": 0,
+            "bytes_out": 0,
+            "last_error": None,
+            "client_cmd": _build_client_cmd(proto, local_port, fwd["label"]),
+        }
+    }
+
+
+@app.delete("/api/forwards/{fwd_id}")
+async def api_delete_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    async with STATE.lock:
+        if fwd_id not in STATE.forwards:
+            raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
+        await _stop_forward_server(fwd_id)
+        STATE.forwards.pop(fwd_id, None)
+        STATE.fwd_rt.pop(fwd_id, None)
+        STATE.save()
+    return {"ok": True, "deleted": fwd_id}
+
+
+def _find_slot_by_token(token: str) -> Optional[Dict[str, Any]]:
+    for slot in STATE.slots.values():
+        if hmac.compare_digest(slot.get("token", ""), token):
+            return slot
+    return None
+
+
+@app.get("/api/slot-alive/{token}")
+async def api_slot_alive(token: str) -> JSONResponse:
+    slot = _find_slot_by_token(token)
+    if not slot or slot.get("status") == "revoked":
+        return JSONResponse({"ok": False, "reason": "revoked_or_invalid"}, status_code=401)
+    return JSONResponse(
+        {
+            "ok": True,
+            "slot_id": slot["id"],
+            "label": slot.get("label"),
+            "status": slot.get("status"),
+        },
+        status_code=200,
+    )
+
+
+@app.get("/s/{token}", response_class=PlainTextResponse)
+async def api_slot_script(token: str, request: Request) -> PlainTextResponse:
+    slot = _find_slot_by_token(token)
+    if not slot or slot.get("status") == "revoked":
+        return PlainTextResponse(
+            "Write-Host '[ByteTech Jump Relay] Slot zakonczony (KILL) lub nieprawidlowy token.' -ForegroundColor Red\n",
+            status_code=401,
+        )
+
+    base_url = _public_base_url(request)
+    parsed = urlparse(base_url)
+    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_url = f"{ws_scheme}://{parsed.netloc}/ws/{slot['id']}?token={slot['token']}"
+    alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
+    ports = slot["ports"]
+    sid = slot["id"]
+    label_safe = (slot.get("label") or f"Slot {slot['slot_index'] + 1}").replace("'", "''")
+    priv_key = slot["private_key"].replace("\r\n", "\n").strip() + "\n"
+
+    # Build classic C# 5 code compatible with both Windows PowerShell 5.1 and PowerShell 7+
+    ps_script = f"""# ByteTech Jump Relay - Slot: {label_safe} ({sid})
+# Zero-.exe PowerShell + built-in ssh.exe over WSS (TLS 1.2+)
+$ErrorActionPreference = 'Stop'
+
+# Force TLS 1.2+ (fixes older Windows Server PS 5.1 default TLS 1.0)
+try {{
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+    try {{
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]12288
+    }} catch {{}}
+}} catch {{}}
+
+$SlotId    = '{sid}'
+$SlotLabel = '{label_safe}'
+$WsUrl     = '{ws_url}'
+$AliveUrl  = '{alive_url}'
+$PortSocks = {ports['socks']}
+$PortRdp   = {ports['rdp']}
+$PortWinrm = {ports['winrm']}
+$PortSsh   = {ports['ssh']}
+
+Write-Host "=== ByteTech Jump Relay :: $SlotLabel ($SlotId) ===" -ForegroundColor Cyan
+
+# Check OpenSSH client availability
+$SshCmd = Get-Command ssh.exe -ErrorAction SilentlyContinue
+if (-not $SshCmd) {{
+    Write-Host "[!] Brak ssh.exe w systemie. Zainstaluj: Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0" -ForegroundColor Red
+    exit 1
+}}
+
+# Auto-enable WinRM + LocalAccountTokenFilterPolicy when elevated
+$IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($IsAdmin) {{
+    try {{
+        $winrmSvc = Get-Service WinRM -ErrorAction SilentlyContinue
+        if ($null -ne $winrmSvc -and $winrmSvc.Status -ne 'Running') {{
+            Write-Host "[*] Uruchamiam usluge WinRM..." -ForegroundColor Yellow
+            Set-Service -Name WinRM -StartupType Automatic -ErrorAction SilentlyContinue
+            Start-Service -Name WinRM -ErrorAction SilentlyContinue
+            Enable-PSRemoting -Force -SkipNetworkProfileCheck -ErrorAction SilentlyContinue | Out-Null
+        }}
+        $polPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'
+        $curPol = (Get-ItemProperty -Path $polPath -Name 'LocalAccountTokenFilterPolicy' -ErrorAction SilentlyContinue).LocalAccountTokenFilterPolicy
+        if ($curPol -ne 1) {{
+            New-ItemProperty -Path $polPath -Name 'LocalAccountTokenFilterPolicy' -PropertyType DWord -Value 1 -Force | Out-Null
+            Write-Host "[OK] Ustawiono LocalAccountTokenFilterPolicy=1 (WinRM)" -ForegroundColor Green
+        }} else {{
+            Write-Host "[OK] WinRM / LocalAccountTokenFilterPolicy gotowe" -ForegroundColor Green
+        }}
+    }} catch {{
+        Write-Host "[!] Ostrzezenie WinRM: $($_.Exception.Message)" -ForegroundColor Yellow
+    }}
+}} else {{
+    Write-Host "[i] Brak uprawnien administratora - pomijam konfiguracje WinRM." -ForegroundColor DarkGray
+}}
+
+# Helper: check whether slot is still alive (returns $false on HTTP 401 KILL)
+function Test-BtSlotAlive {{
+    param([string]$Url)
+    try {{
+        $code = & curl.exe -sk -o NUL -w "%{{http_code}}" --max-time 8 $Url 2>$null
+        if ($LASTEXITCODE -eq 0 -and $code -eq '401') {{
+            return $false
+        }}
+        if ($LASTEXITCODE -eq 0 -and $code -eq '200') {{
+            return $true
+        }}
+    }} catch {{}}
+    try {{
+        $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
+        return ($resp.StatusCode -eq 200)
+    }} catch {{
+        if ($_.Exception.Response -and ([int]$_.Exception.Response.StatusCode -eq 401)) {{
+            return $false
+        }}
+        return $true
+    }}
+}}
+
+# Compile classic C# 5 WebSocket <-> TCP loopback proxy (PS 5.1 & PS 7 compatible)
+if (-not ('BtWssTcpProxy' -as [type])) {{
+    $csCode = @'
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
+
+public class BtWssTcpProxy : IDisposable
+{{
+    private readonly string _wsUrl;
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+    public int LocalPort {{ get; private set; }}
+
+    private static bool _tlsConfigured = false;
+    private static readonly object _tlsLock = new object();
+
+    public BtWssTcpProxy(string wsUrl)
+    {{
+        _wsUrl = wsUrl;
+        ConfigureTls();
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start();
+        LocalPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        Task.Run(() => AcceptLoop());
+    }}
+
+    private static void ConfigureTls()
+    {{
+        lock (_tlsLock)
+        {{
+            if (_tlsConfigured) return;
+            try
+            {{
+                ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | SecurityProtocolType.Tls12;
+                try
+                {{
+                    ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | (SecurityProtocolType)12288;
+                }}
+                catch {{ }}
+                ServicePointManager.ServerCertificateValidationCallback = delegate(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e)
+                {{
+                    return true;
+                }};
+            }}
+            catch {{ }}
+            _tlsConfigured = true;
+        }}
+    }}
+
+    private async Task AcceptLoop()
+    {{
+        while (!_cts.IsCancellationRequested)
+        {{
+            TcpClient client = null;
+            try
+            {{
+                client = await _listener.AcceptTcpClientAsync();
+                var unused = HandleClientAsync(client);
+            }}
+            catch (ObjectDisposedException)
+            {{
+                break;
+            }}
+            catch (Exception ex)
+            {{
+                if (!_cts.IsCancellationRequested)
+                {{
+                    Console.WriteLine("[BtWssTcpProxy] Accept error: " + ex.Message);
+                }}
+                if (client != null) {{ try {{ client.Close(); }} catch {{ }} }}
+            }}
+        }}
+    }}
+
+    private async Task HandleClientAsync(TcpClient tcp)
+    {{
+        ClientWebSocket ws = new ClientWebSocket();
+        CancellationTokenSource linkCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        try
+        {{
+            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            await ws.ConnectAsync(new Uri(_wsUrl), linkCts.Token);
+            using (NetworkStream ns = tcp.GetStream())
+            {{
+                Task t1 = PumpTcpToWs(ns, ws, linkCts.Token);
+                Task t2 = PumpWsToTcp(ws, ns, linkCts.Token);
+                await Task.WhenAny(t1, t2);
+                linkCts.Cancel();
+                try {{ await Task.WhenAll(t1, t2); }} catch {{ }}
+            }}
+            try
+            {{
+                if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
+                {{
+                    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+                }}
+            }}
+            catch {{ }}
+        }}
+        catch (Exception ex)
+        {{
+            if (!_cts.IsCancellationRequested)
+            {{
+                Console.WriteLine("[BtWssTcpProxy] WSS error: " + ex.GetType().Name + ": " + ex.Message);
+                if (ex.InnerException != null)
+                {{
+                    Console.WriteLine("[BtWssTcpProxy] Inner: " + ex.InnerException.Message);
+                }}
+            }}
+        }}
+        finally
+        {{
+            try {{ linkCts.Cancel(); }} catch {{ }}
+            try {{ linkCts.Dispose(); }} catch {{ }}
+            try {{ ws.Dispose(); }} catch {{ }}
+            try {{ tcp.Close(); }} catch {{ }}
+        }}
+    }}
+
+    private static async Task PumpTcpToWs(NetworkStream ns, ClientWebSocket ws, CancellationToken ct)
+    {{
+        byte[] buf = new byte[32768];
+        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        {{
+            int n = await ns.ReadAsync(buf, 0, buf.Length, ct);
+            if (n <= 0) break;
+            await ws.SendAsync(new ArraySegment<byte>(buf, 0, n), WebSocketMessageType.Binary, true, ct);
+        }}
+    }}
+
+    private static async Task PumpWsToTcp(ClientWebSocket ws, NetworkStream ns, CancellationToken ct)
+    {{
+        byte[] buf = new byte[32768];
+        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        {{
+            WebSocketReceiveResult res = await ws.ReceiveAsync(new ArraySegment<byte>(buf), ct);
+            if (res.MessageType == WebSocketMessageType.Close) break;
+            if (res.Count > 0)
+            {{
+                await ns.WriteAsync(buf, 0, res.Count, ct);
+                await ns.FlushAsync(ct);
+            }}
+        }}
+    }}
+
+    public void Dispose()
+    {{
+        try {{ _cts.Cancel(); }} catch {{ }}
+        try {{ _listener.Stop(); }} catch {{ }}
+        try {{ _cts.Dispose(); }} catch {{ }}
+    }}
+}}
+'@
+    Add-Type -TypeDefinition $csCode -Language CSharp
+}}
+
+$KeyPath = Join-Path $env:TEMP ("bt_relay_" + $SlotId + ".key")
+$KhPath  = Join-Path $env:TEMP ("bt_relay_kh_" + $SlotId)
+$KeyMaterial = @'
+{priv_key.rstrip()}
+'@
+$KeyMaterial = ($KeyMaterial -replace "`r`n", "`n") + "`n"
+
+$Proxy = $null
+try {{
+    # Write key as ASCII without BOM with LF line endings
+    [System.IO.File]::WriteAllText($KeyPath, $KeyMaterial, (New-Object System.Text.ASCIIEncoding))
+    $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    & icacls.exe $KeyPath /inheritance:r /grant:r "${{Me}}:(R)" | Out-Null
+
+    $Proxy = New-Object BtWssTcpProxy($WsUrl)
+    Write-Host "[OK] Lokalny proxy WSS -> 127.0.0.1:$($Proxy.LocalPort)" -ForegroundColor Cyan
+    Write-Host "[i] Slot porty na relay: SOCKS=$PortSocks | RDP=$PortRdp | WinRM=$PortWinrm | SSH=$PortSsh" -ForegroundColor DarkGray
+    Write-Host "[i] Ctrl+C aby rozlaczyc lokalnie (albo przycisk KILL w panelu ByteTech)." -ForegroundColor DarkGray
+
+    $Backoff = 3
+    while ($true) {{
+        if (-not (Test-BtSlotAlive -Url $AliveUrl)) {{
+            Write-Host "[X] Slot zostal zakonczony (KILL) przez operatora. Konczenie." -ForegroundColor Red
+            break
+        }}
+
+        $Ts = Get-Date -Format 'HH:mm:ss'
+        Write-Host "[$Ts] Laczenie tunelu -> $WsUrl ..." -ForegroundColor Cyan
+        $StartTick = Get-Date
+
+        & $SshCmd.Source -N -i $KeyPath `
+            -o BatchMode=yes `
+            -o ExitOnForwardFailure=yes `
+            -o StrictHostKeyChecking=no `
+            -o "UserKnownHostsFile=$KhPath" `
+            -o ServerAliveInterval=10 `
+            -o ServerAliveCountMax=2 `
+            -R "0.0.0.0:${{PortSocks}}" `
+            -R "0.0.0.0:${{PortRdp}}:127.0.0.1:3389" `
+            -R "0.0.0.0:${{PortWinrm}}:127.0.0.1:5985" `
+            -R "0.0.0.0:${{PortSsh}}:127.0.0.1:22" `
+            -p $Proxy.LocalPort `
+            relay@127.0.0.1
+
+        $Elapsed = ((Get-Date) - $StartTick).TotalSeconds
+        if (-not (Test-BtSlotAlive -Url $AliveUrl)) {{
+            Write-Host "[X] Slot zostal zakonczony (KILL) przez operatora. Konczenie." -ForegroundColor Red
+            break
+        }}
+
+        if ($Elapsed -gt 20) {{
+            $Backoff = 3
+        }} else {{
+            $Backoff = [Math]::Min($Backoff + 3, 15)
+        }}
+        $Ts = Get-Date -Format 'HH:mm:ss'
+        Write-Host "[$Ts] Rozlaczono (po $([Math]::Round($Elapsed,1))s). Ponawiam za ${{Backoff}}s..." -ForegroundColor Yellow
+        Start-Sleep -Seconds $Backoff
+    }}
+}}
+finally {{
+    if ($null -ne $Proxy) {{
+        try {{ $Proxy.Dispose() }} catch {{ }}
+    }}
+    if (Test-Path $KeyPath) {{ Remove-Item -Force $KeyPath -ErrorAction SilentlyContinue }}
+    if (Test-Path $KhPath)  {{ Remove-Item -Force $KhPath -ErrorAction SilentlyContinue }}
+    Write-Host "[OK] Wyczyszczono klucz tymczasowy." -ForegroundColor DarkGray
+}}
+"""
+    return PlainTextResponse(ps_script, media_type="text/plain; charset=utf-8")
+
+
+@app.websocket("/ws/{slot_id}")
+async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
+    token = websocket.query_params.get("token", "")
+    slot = STATE.slots.get(slot_id)
+    if (
+        not slot
+        or slot.get("status") == "revoked"
+        or not hmac.compare_digest(slot.get("token", ""), token)
+    ):
+        await websocket.close(code=4001, reason="Unauthorized or revoked")
+        return
+
+    rt = STATE.slot_rt.setdefault(slot_id, SlotRuntime())
+    # Drop any stale WS session and kill old sshd holding this slot's ports before accepting reconnect
+    old_ws = list(rt.websockets)
+    rt.websockets.clear()
+    for ws in old_ws:
+        try:
+            await ws.close(code=4002, reason="replaced")
+        except Exception:
+            pass
+    _kill_sshd_for_ports(list(slot["ports"].values()))
+
+    await websocket.accept()
+    rt.websockets.append(websocket)
+    rt.client_ip = _client_ip_from_ws(websocket)
+    rt.connected_since = time.time()
+    rt.last_seen = rt.connected_since
+    logger.info("WS bridge opened for slot %s from %s", slot_id, rt.client_ip)
+
+    s_reader: Optional[asyncio.StreamReader] = None
+    s_writer: Optional[asyncio.StreamWriter] = None
+    try:
+        s_reader, s_writer = await asyncio.wait_for(
+            asyncio.open_connection("127.0.0.1", 2222), timeout=5
+        )
+
+        async def ws_to_ssh() -> None:
+            assert s_writer is not None
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                data = msg.get("bytes")
+                if data:
+                    s_writer.write(data)
+                    await s_writer.drain()
+                    rt.bytes_in += len(data)
+                    rt.last_seen = time.time()
+
+        async def ssh_to_ws() -> None:
+            assert s_reader is not None
+            while True:
+                chunk = await s_reader.read(32768)
+                if not chunk:
+                    break
+                await websocket.send_bytes(chunk)
+                rt.bytes_out += len(chunk)
+                rt.last_seen = time.time()
+
+        t1 = asyncio.create_task(ws_to_ssh())
+        t2 = asyncio.create_task(ssh_to_ws())
+        done, pending = await asyncio.wait(
+            {t1, t2}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for p in pending:
+            p.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger.info("WS bridge error for slot %s: %s", slot_id, exc)
+    finally:
+        if websocket in rt.websockets:
+            rt.websockets.remove(websocket)
+        if not rt.websockets:
+            rt.connected_since = None
+        rt.last_seen = time.time()
+        if s_writer is not None:
+            s_writer.close()
+            try:
+                await s_writer.wait_closed()
+            except Exception:
+                pass
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+        logger.info("WS bridge closed for slot %s", slot_id)

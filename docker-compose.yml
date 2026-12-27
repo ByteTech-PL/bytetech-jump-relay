@@ -3,20 +3,17 @@ services:
     image: szqub/reverse-ssh-relay-cf:latest
     build: .
     container_name: reverse-ssh-relay-cf
-    ports:
-      - "127.0.0.1:11080:1080"
-      - "127.0.0.1:13389:13389"
-      - "127.0.0.1:12222:12222"
-      - "127.0.0.1:15985:15985"
-      - "127.0.0.1:21080:2080"
-      - "127.0.0.1:23389:23389"
-      - "127.0.0.1:22222:22222"
-      - "127.0.0.1:25985:25985"
-      - "127.0.0.1:31080:3080"
-      - "127.0.0.1:33389:33389"
-      - "127.0.0.1:32222:32222"
-      - "127.0.0.1:35985:35985"
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
-    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8080"
+      - "127.0.0.1:11080:14000"
+      - "127.0.0.1:14000-14049:14000-14049"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

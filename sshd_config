@@ -1,26 +1,32 @@
 Port 2222
 ListenAddress 127.0.0.1
-
-PermitRootLogin no
 AllowUsers relay
 
 PubkeyAuthentication yes
-PasswordAuthentication yes
+PasswordAuthentication no
 KbdInteractiveAuthentication no
-PermitEmptyPasswords no
+PermitRootLogin no
 
 AllowTcpForwarding remote
 PermitOpen none
 GatewayPorts yes
-PermitTunnel no
 X11Forwarding no
 AllowAgentForwarding no
 
-ClientAliveInterval 15
+ClientAliveInterval 10
 ClientAliveCountMax 2
-MaxAuthTries 3
-LoginGraceTime 120
 PerSourcePenalties no
+LoginGraceTime 60
+MaxAuthTries 4
+MaxSessions 16
+
+PrintMotd no
+AuthorizedKeysFile .ssh/authorized_keys
+PidFile /run/sshd/sshd.pid
+Subsystem sftp /bin/false
 
 Match User relay
     ForceCommand /sbin/nologin
+    PermitTTY no
+    AllowTcpForwarding remote
+    GatewayPorts yes
