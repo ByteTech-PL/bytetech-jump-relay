@@ -1,6 +1,7 @@
 *
 !Dockerfile
 !app.py
+!profiles.py
 !static/
 !static/**
 !entrypoint.sh

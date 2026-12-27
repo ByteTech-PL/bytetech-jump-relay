@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
+import profiles
+from cryptography.exceptions import InvalidTag
 import httpx
 import paramiko
 import winrm
@@ -108,7 +110,7 @@ class ForwardRuntime:
     bytes_in: int = 0
     bytes_out: int = 0
     last_error: Optional[str] = None
-    password: str = ""  # in-memory only; never persisted or returned by API
+    password: str = ""  # RAM only, except for explicit encrypted profile exports
     probe_ok: Optional[bool] = None
     probe_ms: Optional[int] = None
     probe_banner: Optional[str] = None
@@ -563,14 +565,14 @@ async def _socks5_connect(
         raise
 
 
-async def _start_forward_server(fwd: Dict[str, Any]) -> None:
+async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRuntime] = None) -> None:
     fid = fwd["id"]
     slot_id = fwd["slot_id"]
     local_port = int(fwd["local_port"])
     target_host = fwd["target_host"]
     target_port = int(fwd["target_port"])
 
-    rt = STATE.fwd_rt.setdefault(fid, ForwardRuntime())
+    rt = runtime if runtime is not None else STATE.fwd_rt.setdefault(fid, ForwardRuntime())
     if rt.server is not None:
         rt.server.close()
         try:
@@ -832,7 +834,7 @@ async def api_health() -> Dict[str, Any]:
 
 @app.post("/api/login")
 async def api_login(body: LoginBody, request: Request) -> JSONResponse:
-    if not hmac.compare_digest(body.password, RAW_UI_PASSWORD):
+    if not hmac.compare_digest(body.password.encode(), RAW_UI_PASSWORD.encode()):
         raise HTTPException(status_code=401, detail="Nieprawidlowe haslo.")
     token = SERIALIZER.dumps({"auth": True, "ts": time.time()})
     resp = JSONResponse({"ok": True})
@@ -910,34 +912,196 @@ async def api_list_slots(request: Request) -> Dict[str, Any]:
     return {"slots": items, "public_url": base_url}
 
 
+def _new_slot(label: str, idx: int) -> Dict[str, Any]:
+    slot_id = secrets.token_hex(4)
+    token = secrets.token_urlsafe(18)
+    base_port = SLOT_PORT_START + idx * 4
+    ports = {
+        "socks": base_port,
+        "rdp": base_port + 1,
+        "winrm": base_port + 2,
+        "ssh": base_port + 3,
+    }
+    priv, pub = _generate_ed25519(slot_id)
+    label = label.strip() or f"Slot {idx + 1}"
+    slot = {
+        "id": slot_id,
+        "slot_index": idx,
+        "label": label,
+        "token": token,
+        "ports": ports,
+        "private_key": priv,
+        "public_key": pub,
+        "status": "waiting",
+        "created_at": time.time(),
+        "revoked_at": None,
+    }
+    return slot
+
+
+def _profile_snapshot() -> profiles.Profile:
+    active = {sid: s for sid, s in STATE.slots.items() if s["status"] != "revoked"}
+    if not active:
+        raise HTTPException(409, "profile_empty")
+    # Portable references stay stable across imports. They grant no access.
+    refs = {sid: s.get("profile_ref", sid) for sid, s in active.items()}
+    return profiles.Profile(
+        slots=[profiles.Slot(id=refs[s["id"]], label=s["label"])
+               for s in sorted(active.values(), key=lambda s: s["slot_index"])],
+        forwards=[
+            profiles.Forward(
+                id=f.get("profile_ref", f["id"]), slot_id=refs[f["slot_id"]], label=f["label"],
+                target_host=f["target_host"], target_port=f["target_port"],
+                proto=f["proto"], username=f.get("username", ""),
+                password=STATE.fwd_rt[f["id"]].password,
+            )
+            for f in sorted(STATE.forwards.values(), key=lambda f: f["local_port"])
+            if f["slot_id"] in active
+        ],
+    )
+
+
+def _restore_mode(profile: profiles.Profile) -> str:
+    if not any(s["status"] != "revoked" for s in STATE.slots.values()):
+        if len(STATE.forwards) + len(profile.forwards) > FWD_PORT_END - FWD_PORT_START + 1:
+            return "conflict"
+        return "new"
+    # Restore missing RAM-only credentials after a process restart only when
+    # every ID and destination matches. Never rebind by a display name.
+    current = _profile_snapshot()
+    if (set((s.id, s.label) for s in current.slots) != set((s.id, s.label) for s in profile.slots)
+            or len(current.forwards) != len(profile.forwards)):
+        return "conflict"
+    current_by_id = {f.id: f for f in current.forwards}
+    for new in profile.forwards:
+        old = current_by_id.get(new.id)
+        if old is None:
+            return "conflict"
+        if old.model_dump(exclude={"password"}) != new.model_dump(exclude={"password"}):
+            return "conflict"
+        if old.password and old.password != new.password:
+            return "conflict"
+    return "unlock"
+
+
+async def _apply_profile(profile: profiles.Profile, expected_mode: str) -> None:
+    async with STATE.lock:
+        mode = _restore_mode(profile)
+        if mode == "conflict" or mode != expected_mode:
+            raise HTTPException(409, "profile_conflict")
+        if mode == "unlock":
+            by_ref = {f.get("profile_ref", fid): fid for fid, f in STATE.forwards.items()
+                      if STATE.slots.get(f["slot_id"], {}).get("status") not in {None, "revoked"}}
+            for f in profile.forwards:
+                STATE.fwd_rt[by_ref[f.id]].password = f.password
+            return
+
+        slots = {}
+        forwards = {}
+        runtimes = {}
+        ports = {f["local_port"] for f in STATE.forwards.values()}
+        try:
+            for index, src in enumerate(profile.slots):
+                slot = _new_slot(src.label, index)
+                if slot["id"] in STATE.slots or any(s["id"] == slot["id"] for s in slots.values()):
+                    raise ValueError("ID collision")
+                slot["profile_ref"] = src.id
+                slots[src.id] = slot
+            for src in profile.forwards:
+                fid = secrets.token_hex(4)
+                if fid in STATE.forwards or fid in forwards:
+                    raise ValueError("ID collision")
+                port = next(p for p in range(FWD_PORT_START, FWD_PORT_END + 1) if p not in ports)
+                ports.add(port)
+                fwd = src.model_dump(exclude={"password", "id", "slot_id"})
+                fwd.update(id=fid, profile_ref=src.id, slot_id=slots[src.slot_id]["id"], local_port=port,
+                           created_at=time.time())
+                forwards[fid] = fwd
+                runtimes[fid] = ForwardRuntime(password=src.password)
+                await _start_forward_server(fwd, runtime=runtimes[fid])
+
+            # No await between publishing the prepared configuration and saving it.
+            for slot in slots.values():
+                STATE.slots[slot["id"]] = slot
+                STATE.slot_rt[slot["id"]] = SlotRuntime()
+            STATE.forwards.update(forwards)
+            STATE.fwd_rt.update(runtimes)
+            _sync_authorized_keys()
+            STATE.save()
+        except BaseException:
+            for rt in runtimes.values():
+                if rt.server is not None:
+                    rt.server.close()
+            for fid in forwards:
+                STATE.forwards.pop(fid, None)
+                STATE.fwd_rt.pop(fid, None)
+            for slot in slots.values():
+                STATE.slots.pop(slot["id"], None)
+                STATE.slot_rt.pop(slot["id"], None)
+            _sync_authorized_keys()
+            raise
+
+
+_PROFILE_JOBS = asyncio.Semaphore(2)
+
+
+@app.post("/api/profiles/{operation}")
+async def profile_operation(operation: str, request: Request) -> JSONResponse:
+    _require_auth(request)
+    if operation not in {"seal", "preview", "restore"}:
+        raise HTTPException(404)
+    if (request.headers.get("x-relay-profile") != "1" or
+            request.headers.get("content-type", "").split(";")[0] != "application/json" or
+            request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+        raise HTTPException(403, "profile_origin")
+    # Do not let standard request validation reflect submitted secrets in errors.
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > profiles.MAX_REQUEST:
+            raise HTTPException(413, "profile_size")
+        raw.extend(chunk)
+    try:
+        body = profiles.RequestData.model_validate_json(raw)
+    except ValueError:
+        raise HTTPException(400, "profile_input") from None
+    if len(body.passphrase.strip()) < 12:
+        raise HTTPException(400, "profile_input")
+    async with _PROFILE_JOBS:
+        if operation == "seal":
+            if not hmac.compare_digest(body.operator.encode(), RAW_UI_PASSWORD.encode()):
+                raise HTTPException(403, "profile_operator")
+            if body.operator == body.passphrase:
+                raise HTTPException(400, "profile_separate")
+            async with STATE.lock:
+                profile = _profile_snapshot()
+            archive = await asyncio.to_thread(profiles.seal, profile, body.passphrase)
+            result = {"archive": archive}
+        else:
+            try:
+                profile = await asyncio.to_thread(profiles.unseal, body.archive, body.passphrase)
+            except (ValueError, InvalidTag):
+                raise HTTPException(400, "profile_invalid") from None
+            if operation == "preview":
+                async with STATE.lock:
+                    result = {**profile.summary(), "mode": _restore_mode(profile)}
+            else:
+                try:
+                    await _apply_profile(profile, body.mode)
+                except HTTPException:
+                    raise
+                except Exception:
+                    raise HTTPException(409, "profile_failed") from None
+                result = {"ok": True}
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/slots")
 async def api_create_slot(body: CreateSlotBody, request: Request) -> Dict[str, Any]:
     _require_auth(request)
     async with STATE.lock:
         idx = _allocate_slot_index()
-        slot_id = secrets.token_hex(4)
-        token = secrets.token_urlsafe(18)
-        base_port = SLOT_PORT_START + idx * 4
-        ports = {
-            "socks": base_port,
-            "rdp": base_port + 1,
-            "winrm": base_port + 2,
-            "ssh": base_port + 3,
-        }
-        priv, pub = _generate_ed25519(slot_id)
-        label = body.label.strip() or f"Slot {idx + 1}"
-        slot = {
-            "id": slot_id,
-            "slot_index": idx,
-            "label": label,
-            "token": token,
-            "ports": ports,
-            "private_key": priv,
-            "public_key": pub,
-            "status": "waiting",
-            "created_at": time.time(),
-            "revoked_at": None,
-        }
+        slot = _new_slot(body.label, idx)
+        slot_id = slot["id"]
         STATE.slots[slot_id] = slot
         STATE.slot_rt[slot_id] = SlotRuntime()
         _sync_authorized_keys()
@@ -1993,6 +2157,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
     local_port = int(fwd["local_port"])
     target_host = fwd.get("target_host", "host")
 
+    english = websocket.query_params.get("lang") == "en"
     await websocket.accept()
     try:
         raw_init = await asyncio.wait_for(websocket.receive_text(), timeout=10)
@@ -2007,7 +2172,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
     password = init.get("password") if init.get("password") not in (None, "") else rt.password
 
     if not username:
-        await websocket.send_text(json.dumps({"type": "out", "data": "\r\n[BŁĄD] Brak loginu.\r\n"}))
+        await websocket.send_text(json.dumps({"type": "out", "data": ("\r\n[ERROR] Username required.\r\n" if english else "\r\n[BŁĄD] Brak loginu.\r\n")}))
         await websocket.close()
         return
 
@@ -2087,7 +2252,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
                     json.dumps({"type": "status", "data": "Błąd"})
                 )
                 await websocket.send_text(
-                    json.dumps({"type": "out", "data": f"\r\n[BŁĄD SSH] {exc}\r\n"})
+                    json.dumps({"type": "out", "data": (f"\r\n[SSH ERROR] {exc}\r\n" if english else f"\r\n[BŁĄD SSH] {exc}\r\n")})
                 )
             except Exception:
                 pass
@@ -2138,7 +2303,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
                 json.dumps(
                     {
                         "type": "out",
-                        "data": f"Połączono z {host_out} (WinRM / {used_transport.upper()})\r\nWpisz polecenie PowerShell i naciśnij Enter.\r\nPS {host_out}> ",
+                        "data": (f"Connected to {host_out} (WinRM / {used_transport.upper()})\r\nEnter a PowerShell command and press Enter.\r\nPS {host_out}> " if english else f"Połączono z {host_out} (WinRM / {used_transport.upper()})\r\nWpisz polecenie PowerShell i naciśnij Enter.\r\nPS {host_out}> "),
                     }
                 )
             )
@@ -2164,7 +2329,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
                             await websocket.send_text(json.dumps({"type": "out", "data": chunk}))
                     except Exception as exc:
                         await websocket.send_text(
-                            json.dumps({"type": "out", "data": f"\x1b[31m[BŁĄD] {exc}\x1b[0m\r\n"})
+                            json.dumps({"type": "out", "data": (f"\x1b[31m[ERROR] {exc}\x1b[0m\r\n" if english else f"\x1b[31m[BŁĄD] {exc}\x1b[0m\r\n")})
                         )
                 await websocket.send_text(json.dumps({"type": "out", "data": f"PS {host_out}> "}))
         except WebSocketDisconnect:
@@ -2173,7 +2338,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
             try:
                 await websocket.send_text(json.dumps({"type": "status", "data": "Błąd"}))
                 await websocket.send_text(
-                    json.dumps({"type": "out", "data": f"\r\n[BŁĄD WinRM] {exc}\r\n"})
+                    json.dumps({"type": "out", "data": (f"\r\n[WinRM ERROR] {exc}\r\n" if english else f"\r\n[BŁĄD WinRM] {exc}\r\n")})
                 )
             except Exception:
                 pass
@@ -2185,7 +2350,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         return
 
     await websocket.send_text(
-        json.dumps({"type": "out", "data": f"\r\n[INFO] Protokół {proto.upper()} nie obsługuje konsoli webowej.\r\n"})
+        json.dumps({"type": "out", "data": (f"\r\n[INFO] No browser console for {proto.upper()}.\r\n" if english else f"\r\n[INFO] Protokół {proto.upper()} nie obsługuje konsoli webowej.\r\n")})
     )
     await websocket.close()
 

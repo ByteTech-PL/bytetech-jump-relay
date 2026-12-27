@@ -504,3 +504,85 @@ body:has(.term-modal:not([hidden])) { overflow:hidden }
 @media(prefers-reduced-motion:reduce) {
   *, *::before, *::after { animation:none !important; transition:none !important }
 }
+
+/* Relay 2.3: operator preferences, profiles and platform links */
+.login-head, .product-title, .language, .profile-tabs, .profile-actions,
+.footer-tools, .footer-tools a, .systems { display:flex; align-items:center }
+.login-head { flex-direction:row-reverse; justify-content:space-between }
+.language, .profile-tabs { background:#060f20; border:1px solid #354760; border-radius:9px; padding:3px; gap:3px }
+.language button, .profile-tabs button {
+  padding:8px 10px; color:var(--dim); border-radius:6px; font-size:13px;
+  font-weight:650; line-height:1.35;
+}
+.language button:hover, .profile-tabs button:hover, .profiles-button:hover { color:var(--accent) }
+.language [aria-pressed=true], .profile-tabs [aria-pressed=true] {
+  background:#103148; color:var(--accent);
+}
+.profiles-button { color:inherit; font-weight:inherit; padding-block:6px }
+.product-title { gap:clamp(10px,1.5vw,24px) }
+.net-emblem { width:clamp(46px,4.7vw,72px); height:auto }
+.metric, .metric strong, .field label, .data-table th { text-align:center }
+.metric span { justify-content:center }
+.panel-head { flex-direction:column; align-items:center; text-align:center }
+.panel-head .inline-form { width:min(100%,440px); justify-content:center }
+.inline-form input { width:100% }
+.field--btn button { width:100%; justify-self:stretch }
+.field--port input { padding-inline:8px }
+.footer-tools { gap:22px; flex-wrap:wrap }
+.systems { gap:16px; border-right:1px solid #394d66; padding-right:22px }
+.footer-tools a { gap:8px; color:var(--dim); font-size:14px; font-weight:550; padding-block:8px }
+.footer-tools a:hover { color:var(--accent) }
+.brand-icon { object-fit:contain; filter:invert(1); opacity:.87 }
+.profiles {
+  background:var(--bt-surface); color:var(--ink); width:min(540px,95vw);
+  border:1px solid #344760; border-radius:16px; box-shadow:var(--bt-shadow);
+  padding:0; max-height:90dvh; overscroll-behavior:contain;
+}
+.profiles::backdrop { background:#030815d9; backdrop-filter:blur(5px) }
+body:has(.profiles[open]) { overflow:hidden }
+.profiles h2 { font-size:24px }
+.profile-body { padding:20px; font-size:14px }
+.profile-body form { display:grid; gap:16px; margin-top:18px }
+.profile-body label { display:grid; gap:6px; font-weight:550; min-width:0 }
+.profile-body p { color:var(--dim); overflow-wrap:anywhere; line-height:1.55 }
+.profile-body input, .profile-body select { width:100%; min-width:0; font-weight:400 }
+.profile-body input::file-selector-button { background:var(--bt-surface-raised); color:var(--ink); border:0; padding:6px 10px; margin-right:12px; border-radius:5px }
+.profile-tabs button { flex:1; min-height:40px }
+.profile-actions { gap:10px; flex-wrap:wrap }
+.profile-actions button { flex:auto }
+#profile-count { font:550 13px var(--mono); color:var(--accent) }
+#profile-review { display:grid; gap:12px; min-width:0 }
+#profile-review h3 { margin:0 }
+#profile-summary { max-height:205px; overflow:auto; overflow-wrap:anywhere; background:var(--bt-void); border-radius:8px; padding:12px }
+#profile-summary ul { padding-left:20px; color:var(--dim); margin:4px 0 10px }
+#profile-message { color:var(--ok); margin-top:14px }
+#profile-message.error { color:var(--danger) }
+@media(min-width:701px) and (max-width:980px) {
+  .topbar-inner { gap:12px; flex-wrap:wrap; padding-block:10px }
+  .topbar-inner .brand-logo { width:115px }
+  .topbar-actions { gap:5px }
+  .topbar-actions .btn { padding-inline:8px }
+  .topbar-actions .icon { display:none }
+  nav { gap:14px; font-size:14px }
+}
+@media(max-width:700px) {
+  .footer-inner { justify-content:center; gap:8px }
+  .footer-tools { width:100%; gap:14px; justify-content:center }
+  .systems { padding-right:14px; gap:12px }
+  .brand-icon { width:18px; height:18px }
+  .net-emblem { width:clamp(34px,8.5vw,46px) }
+  .topbar-inner .language { position:absolute; right:3.5%; bottom:13px }
+  .language button { font-size:12px; padding:6px 8px }
+  .topbar-inner nav { padding-right:84px; flex-wrap:wrap; gap:15px }
+  .data-table td:not([colspan])::before { text-align:left }
+  .profile-body { padding:14px }
+  .profile-body form { grid-template-columns:minmax(0,1fr) }
+}
+@media(max-width:400px) {
+  .topbar-inner nav { gap:11px; font-size:13px }
+  .footer-tools { gap:10px }
+  .systems { padding-right:10px; gap:8px }
+  .footer-tools a { font-size:12px; gap:5px }
+  .profile-tabs button { padding:6px }
+  .relay-hero h1 { font-size:clamp(27px,8vw,32px) }
+}

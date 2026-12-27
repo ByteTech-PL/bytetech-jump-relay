@@ -16,7 +16,7 @@
 </head>
 <body class="bt-root">
   <main id="login-view" class="login-shell" hidden>
-    <div class="container login-head"><img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech"></div>
+    <div class="container login-head"><div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div><img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech"></div>
     <section class="container login-stage" aria-labelledby="login-title">
       <div class="login-content">
         <h1 id="login-title">Jump Relay</h1>
@@ -47,7 +47,15 @@
     </section>
     <div class="container footer-inner">
       <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="34" height="22"> ByteTech NET</span>
-      <span>Jump Relay 2.2.0</span>
+      <div class="footer-tools">
+          <div class="systems" role="group" aria-label="Systemy operacyjne">
+            <img class="brand-icon" src="/static/brand/windows.svg" alt="Windows" title="Windows" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/linux.svg" alt="Linux" title="Linux" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/apple.svg" alt="macOS" title="macOS" width="22" height="22">
+          </div>
+          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="22" height="22"> GitHub</a>
+          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl</a>
+        </div>
     </div>
   </main>
 
@@ -59,8 +67,10 @@
         <nav aria-label="Panel operatora">
           <a href="#sessions">Sesje</a>
           <a href="#services">Usługi</a>
+          <button type="button" id="open-profiles" class="profiles-button" aria-haspopup="dialog">Profile</button>
         </nav>
         <div class="topbar-actions">
+          <div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div>
           <button type="button" class="btn btn-ghost" id="btn-help"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Instrukcja</button>
           <button type="button" class="btn btn-ghost" id="btn-logout"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></svg>Wyloguj</button>
         </div>
@@ -70,7 +80,7 @@
     <main id="main-content" class="container">
       <section class="relay-hero" aria-label="ByteTech Jump Relay">
         <div class="relay-copy">
-          <h1>Jump Relay</h1>
+          <div class="product-title"><h1>Jump Relay</h1><img class="net-emblem" src="/static/brand/bytetech-hexshield-net.svg" width="70" height="70" alt="ByteTech NET"></div>
           <div class="topbar-tunnel" id="cf-pill">
             <span class="tunnel-state"><span class="dot dot--waiting" id="cf-dot"></span><span id="cf-status-text">Tunel…</span></span>
             <code id="cf-url">—</code>
@@ -197,11 +207,64 @@
 
     <footer class="footer">
       <div class="container footer-inner">
-        <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="32" height="20"> ByteTech NET · Jump Relay 2.2.0</span>
-        <span class="mono muted">Windows · Linux · macOS</span>
+        <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="32" height="20"> ByteTech NET · Jump Relay 2.3.0</span>
+        <div class="footer-tools">
+          <div class="systems" role="group" aria-label="Systemy operacyjne">
+            <img class="brand-icon" src="/static/brand/windows.svg" alt="Windows" title="Windows" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/linux.svg" alt="Linux" title="Linux" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/apple.svg" alt="macOS" title="macOS" width="22" height="22">
+          </div>
+          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="22" height="22"> GitHub</a>
+          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl</a>
+        </div>
       </div>
     </footer>
   </div>
+
+  <dialog id="profiles" aria-labelledby="profile-title" class="profiles">
+    <div class="term-head">
+      <h2 id="profile-title">Profile sesji</h2>
+      <button id="profile-close" type="button" class="btn btn-ghost btn-xs">Zamknij</button>
+    </div>
+    <div class="profile-body">
+      <div class="profile-tabs" role="group" aria-label="Operacja na profilu">
+        <button type="button" data-profile-tab="save" aria-pressed="true">Zapis i eksport</button>
+        <button type="button" data-profile-tab="load" aria-pressed="false">Otwórz i importuj</button>
+      </div>
+      <form id="profile-save" autocomplete="off">
+        <p>Profil zawiera niezakończone sloty oraz ich przekierowania z loginami i hasłami. Klucze SSH, tokeny i hasło operatora pozostają poza plikiem.</p>
+        <strong id="profile-count"></strong>
+        <label>Potwierdź hasło operatora<input type="password" name="operator" autocomplete="current-password" maxlength="1024" required></label>
+        <label>Osobne hasło profilu<input type="password" name="passphrase" autocomplete="new-password" minlength="12" maxlength="256" placeholder="Minimum 12 znaków" required></label>
+        <label>Powtórz hasło profilu<input type="password" name="repeat" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+        <p>Hasła profilu nie można odzyskać. Kopia lokalna jest dostępna tylko w tej przeglądarce pod tym samym adresem panelu. Przed zmianą adresu wyeksportuj plik.</p>
+        <div class="profile-actions">
+          <button type="submit" class="btn btn-ghost" value="save">Zapisz lokalnie</button>
+          <button type="submit" class="btn btn-primary" value="export">Eksportuj .btjr</button>
+        </div>
+      </form>
+      <form id="profile-load" autocomplete="off" hidden>
+        <label>Zapisane w przeglądarce<select id="profile-list"></select></label>
+        <div class="profile-actions">
+          <button type="button" id="profile-export" class="btn btn-ghost btn-sm">Pobierz kopię</button>
+          <button type="button" id="profile-delete" class="btn btn-danger btn-sm">Usuń kopię</button>
+        </div>
+        <label>Importuj zaszyfrowany plik<input id="profile-file" type="file" accept=".btjr"></label>
+        <label>Hasło profilu<input name="passphrase" type="password" autocomplete="off" maxlength="256" required></label>
+        <button id="profile-preview" type="submit" class="btn btn-primary">Odszyfruj i pokaż</button>
+        <section id="profile-review" hidden>
+          <h3>Zawartość profilu</h3>
+          <div id="profile-summary"></div>
+          <p id="profile-impact"></p>
+          <div class="profile-actions">
+            <button type="button" id="profile-store" class="btn btn-ghost">Zapisz kopię</button>
+            <button type="button" id="profile-apply" class="btn btn-primary">Przywróć</button>
+          </div>
+        </section>
+      </form>
+      <p id="profile-message" role="status" hidden></p>
+    </div>
+  </dialog>
 
   <!-- Help / Manual Modal -->
   <div id="help-modal" class="term-modal" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
@@ -214,7 +277,7 @@
         </div>
         <button type="button" class="btn btn-ghost btn-xs" id="help-close">Zamknij</button>
       </div>
-      <div class="help-body">
+      <div class="help-body" data-help="pl">
         <section class="help-section">
           <h3>1. Utworzenie slotu i uruchomienie na hoście zdalnym</h3>
           <ol class="help-list">
@@ -260,8 +323,31 @@
           <ul class="help-list">
             <li>Przycisk <strong>KILL</strong> na slocie natychmiast unieważnia token, rozłącza sesję i zatrzymuje zdalnego klienta.</li>
             <li>Przycisk <strong>Zakończ wszystkie</strong> pod listą slotów zamyka wszystkie aktywne sloty i forwardy naraz.</li>
-            <li>Hasła wpisane w formularzu forwardera istnieją wyłącznie w pamięci RAM kontenera — nie są zapisywane na dysku i znikają po restarcie kontenera.</li>
+            <li>Hasła usług są w pamięci serwera. Zapis profilu umieszcza je w zaszyfrowanej kopii.</li>
           </ul>
+        </section>
+      <section class="help-section"><h3>6. Zaszyfrowane profile</h3><p>Wybierz Profile i zapisz konfigurację w przeglądarce lub wyeksportuj plik .btjr. Użyj osobnego hasła. Na karcie Otwórz i importuj wybierz kopię lub plik, sprawdź podgląd i zatwierdź. Nowe sloty wymagają nowych poleceń klienta. Stare klucze i aktywne połączenia nie są przenoszone.</p></section>
+      </div>
+      <div class="help-body" data-help="en" hidden>
+        <section class="help-section"><h3>1. Session slots</h3>
+          <ol class="help-list"><li>Enter an optional label and choose <strong>+ New slot</strong>.</li>
+          <li>Pick Windows or Linux / macOS on the session card. Copy the command for the authorized remote host and run it there.</li>
+          <li>The status changes from WAITING to ONLINE once the client connects. Green indicators show listening ports.</li></ol>
+        </section>
+        <section class="help-section"><h3>2. Local addresses</h3>
+          <p>Click a port to copy its local address. SOCKS5 is the slot proxy. RDP, WinRM and SSH refer to the connected host.</p>
+        </section>
+        <section class="help-section"><h3>3. Service forwarding</h3>
+          <p>Select the session and enter the destination, port and protocol. A username and password are optional. The panel displays connection status and latency after the test. Use Test to retry.</p>
+        </section>
+        <section class="help-section"><h3>4. Clients</h3>
+          <p>SSH and WinRM use the browser console. HTTP and HTTPS open in a separate tab. RDP provides a connection file. Copy a local address or client command to use another client. Treat commands containing credentials as sensitive.</p>
+        </section>
+        <section class="help-section"><h3>5. Ending sessions</h3>
+          <p>KILL revokes the slot token and key. End all stops active slots and forwards. The service keeps forwarding passwords in memory. An explicit profile export includes them in encrypted form.</p>
+        </section>
+        <section class="help-section"><h3>6. Encrypted profiles</h3>
+          <p>Choose Profiles to save the current configuration in this browser or export a .btjr file. Use a separate passphrase. Under Open and import, select a local copy or file, review the contents, then confirm. New slots need new client commands. The relay never restores an old connection or SSH key.</p>
         </section>
       </div>
     </div>
@@ -291,6 +377,8 @@
 
   <script src="/static/vendor/xterm.min.js"></script>
   <script src="/static/vendor/addon-fit.min.js"></script>
+  <script src="/static/language.js"></script>
+  <script src="/static/profiles.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
