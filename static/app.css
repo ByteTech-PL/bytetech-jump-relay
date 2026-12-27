@@ -533,6 +533,11 @@ td[data-col=connections] { color:var(--ink) }
 .data-table .bt-endpoint:focus-visible { outline-offset:1px }
 .service-choice { min-height:36px; font:600 13px var(--mono); padding:6px; cursor:pointer }
 .bt-tools a.bt-tool { text-decoration:none }
+.data-table .bt-tools .web-link {
+  display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  width:64px; font:600 11px var(--mono);
+}
+.web-link svg { width:14px; height:14px }
 .data-table .bt-indicator { border:0; padding:0; background:none }
 @media (min-width:1260px) and (max-width:1579px) and (pointer:fine) {
   .data-table :is(th,td) { padding-inline:3px }
@@ -623,6 +628,7 @@ td[data-col=connections] { color:var(--ink) }
       "actions actions actions actions actions actions actions actions actions actions actions actions";
   }
   .data-table .bt-tools { display:grid; grid-template-columns:repeat(3,44px); justify-content:center; gap:6px 16px }
+  .data-table .bt-tools:has(.web-link) { grid-template-columns:44px 44px 64px }
   .data-table .service-choice { padding-inline:2px; font-size:14px }
 }
 .edit-forward { width:min(660px,96vw) }

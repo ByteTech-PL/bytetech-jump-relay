@@ -4,15 +4,15 @@
 
 Samodzielny, **wieloarchitekturowy (`linux/amd64` i `linux/arm64`)** kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów **Windows, Linux i macOS** stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API i bez pobierania binarek na maszynie docelowej**.
 
-Wersja **2.4.1** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v9 · HexShield C6 / NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
+Wersja **2.4.2** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v9 · HexShield C6 / NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:2.4.1` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- **Docker Hub:** `szqub/bytetech-jump-relay:2.4.2` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
 - **Repozytorium:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
 
-## Profile sesji i stopka w 2.4.1
+## Profile sesji i stopka w 2.4.2
 
 - Wybierz **PL** lub **EN** na ekranie logowania lub w nagłówku panelu. Wybrany język zostaje w tej przeglądarce.
 - Wybierz **Profile → Zapis i eksport**. Potwierdź hasło operatora i podaj inne, długie hasło profilu (minimum 12 znaków). **Zapisz lokalnie** umieszcza zaszyfrowaną kopię w przeglądarce pod obecnym adresem panelu. **Eksportuj .btjr** pobiera przenośny plik. Kopię z listy można później pobrać lub usunąć.
@@ -92,7 +92,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:2.4.1
+  szqub/bytetech-jump-relay:2.4.2
 
 docker logs bytetech-jump-relay
 ```
@@ -173,8 +173,9 @@ Port SOCKS5 Slotu 1 (`127.0.0.1:14000` oraz alias `127.0.0.1:11080`) przekazuje 
 ### Inne hosty w sieci klienta bez obsługi SOCKS5 (RDP / WinRM / SSH)
 W sekcji **Forwarder usług** wybierz slot i podaj zdalny adres. Etykieta, login i hasło są opcjonalne.
 
-1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985) lub SSH (22).
+1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985), SSH (22), HTTP (80) lub HTTPS (443). Dla usług WWW link **WWW** otwiera stronę przez proxy w nowej karcie. Otwieraj tylko zaufane strony.
 2. Wybierz ikonę ołówka. Możesz zmienić każdy port lub dodać do pięciu własnych usług. Zmiana celu wymaga zamknięcia aktywnych połączeń. Dla równoległych usług użyj osobnych wpisów.
+   Zapisane usługi pojawią się w grupie **Z innych hostów** w pozostałych wierszach, także nowych. Wybór kopiuje tylko nazwę, protokół i port. Lokalne nazwy mają pierwszeństwo. Każdą kopię możesz edytować niezależnie. Usługa jest dostępna, dopóki ma ją przynajmniej jeden aktywny host.
 3. Puste pole hasła zachowuje wartość. Aby ją usunąć, zaznacz odpowiednią opcję. Zmiana hosta, slotu lub użytkownika wymaga ponownego podania hasła albo jego usunięcia. Poprzednie zaszyfrowane kopie pozostają bez zmian, więc po edycji wyeksportuj nowy profil.
 4. Najedź na ikonę lub przejdź do niej tabulatorem. Komenda klienta i polecenie z hasłem to osobne akcje. Stan jest wynikiem ostatniej próby połączenia, nie potwierdzeniem logowania. Kropka udostępnia szczegóły pomiaru i poprzedniego błędu. Kliknięcie adresu kopiuje go razem z portem.
 

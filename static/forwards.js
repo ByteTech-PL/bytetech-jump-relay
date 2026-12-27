@@ -2,6 +2,8 @@
 window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError, getSlots,
                          getForwards, refreshAll, rememberAction, showToast }) => {
   const { t } = window.relayLanguage;
+  const defaultCount = 5;
+  const maxServices = defaultCount + 5;
   const byId = id => document.getElementById(id);
   const tbody = byId("fwd-tbody");
   const modal = byId("edit-forward");
@@ -98,7 +100,9 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       } else if (f.proto === "rdp") {
         actions.push(link("download","/api/forwards/" + id + "/rdp",t("Pobierz plik RDP","Download RDP file")));
       } else if (["http","https"].includes(f.proto)) {
-        actions.push(link("open","/proxy/" + id + "/",t("Otwórz w nowej karcie","Open in new tab")));
+        const title = t("Otwórz stronę w nowej karcie","Open website in a new tab");
+        actions.push(`<a class="bt-tool bt-tool--primary web-link" href="/proxy/${id}/"
+          target="_blank" rel="noopener noreferrer" ${hints(title)}>${icon("open")}WWW</a>`);
       }
       if (f.has_password && ["winrm","rdp"].includes(f.proto)) {
         actions.push(button("copy","quick-cmd", f.proto === "winrm"
@@ -142,11 +146,35 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     </div>`;
   }
 
-  function cells(f) {
+  // Only service definitions are reusable. Hosts keep independent copies.
+  const serviceName = name => name.trim().toLowerCase();
+  function sharedServices(forwards) {
+    const choices = new Map();
+    for (const f of forwards) {
+      if (f.slot_status === "revoked") continue;
+      for (const {name, proto, port} of f.service_list.services.slice(defaultCount)) {
+        const key = JSON.stringify([serviceName(name), proto, port]);
+        if (!choices.has(key)) choices.set(key, {name, proto, port});
+      }
+    }
+    return [...choices.values()];
+  }
+
+  function cells(f, shared) {
     const list = f.service_list;
-    const options = list.services.map((s,i) =>
+    let options = list.services.map((s,i) =>
       `<option value="${i}" ${i === list.active ? "selected" : ""}>${escHtml(s.name)}</option>`
     ).join("");
+    const local = new Set(list.services.map(s => serviceName(s.name)));
+    const available = shared.filter(s => !local.has(serviceName(s.name)));
+    if (available.length) {
+      const full = list.services.length >= maxServices;
+      const group = full ? t("Limit 5 usług własnych", "Custom service limit reached")
+        : t("Z innych hostów", "From other hosts");
+      options += `<optgroup label="${group}" ${full ? "disabled" : ""}>` + available.map(s =>
+        `<option value="${escHtml(JSON.stringify(s))}">${escHtml(s.name)} · ${s.proto.toUpperCase()} ${s.port}</option>`
+      ).join("") + "</optgroup>";
+    }
     return [
       identity(f.label, true), identity(f.slot_label),
       identity((f.username || "—") + (f.has_password ? " ✓" : "")),
@@ -185,12 +213,13 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       hideHint();
       return;
     }
+    const shared = sharedServices(forwards);
     for (const [i,f] of forwards.entries()) {
       const row = old.get(f.id) || document.createElement("tr");
       row.dataset.row = f.id;
       old.delete(f.id);
       if (tbody.rows[i] !== row) tbody.insertBefore(row,tbody.rows[i] || null);
-      cells(f).forEach((value,k) => {
+      cells(f, shared).forEach((value,k) => {
         const cell = row.cells[k] || row.insertCell();
         cell.dataset.title = headers[k].textContent;
         cell.dataset.col = headers[k].dataset.col;
@@ -218,7 +247,7 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
   function addService(item, active = false) {
     const row = document.createElement("div");
     row.className = "service-row";
-    const custom = rows.children.length >= 3;
+    const custom = rows.children.length >= defaultCount;
     const label = t("Port usługi", "Service port");
     const types = ["tcp","https","http","ssh","rdp","winrm"];
     row.innerHTML = `
@@ -241,7 +270,7 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       byId("add-service").disabled = false;
     };
     rows.append(row);
-    byId("add-service").disabled = rows.children.length >= 8;
+    byId("add-service").disabled = rows.children.length >= maxServices;
     return row;
   }
 
@@ -336,7 +365,13 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     if (!f) return;
     select.disabled = true;
     try {
-      await patch(f,{active:Number(select.value)});
+      const choice = JSON.parse(select.value);
+      if (typeof choice === "number") {
+        await patch(f,{active:choice});
+      } else {
+        const services = [...f.service_list.services, choice];
+        await patch(f,{service_list:{services,active:services.length - 1}});
+      }
       showToast(t("Zmieniono usługę.", "Service changed."));
     } catch (error) {
       select.value = String(f.service_list.active);
