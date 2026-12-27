@@ -52,7 +52,7 @@ window.relayLanguage = (() => {
     "Zapisz zmiany": "Save changes",
     "Wstrzymaj animacje": "Pause animations",
     "Stan": "Status",
-    "Etykieta / Slot": "Label / Slot",
+    "Wróć na górę": "Back to top",
     "Lokalny adres": "Local address",
     "Akcje": "Actions",
     "Instrukcja obsługi": "User guide",
