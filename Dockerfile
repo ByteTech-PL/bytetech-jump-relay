@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         net-tools \
         procps \
         ca-certificates \
+    && rm -f /etc/ssh/ssh_host_*_key* \
     && rm -rf /var/lib/apt/lists/*
 
 # Install cloudflared for target architecture (amd64 / arm64)
@@ -27,6 +28,7 @@ RUN pip install --no-cache-dir \
         "uvicorn[standard]" \
         websockets \
         itsdangerous \
+        "cryptography>=46" \
         paramiko \
         pywinrm \
         httpx
@@ -42,7 +44,7 @@ RUN useradd -m -s /bin/sh relay \
 WORKDIR /app
 
 COPY sshd_config /usr/local/etc/sshd_config
-COPY app.py /app/app.py
+COPY app.py profiles.py /app/
 COPY static /app/static
 RUN mkdir -p /app/static/vendor \
     && curl -fsSL "https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js" -o /app/static/vendor/xterm.min.js \
@@ -50,13 +52,14 @@ RUN mkdir -p /app/static/vendor \
     && curl -fsSL "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js" -o /app/static/vendor/addon-fit.min.js
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 
-# Normalize line endings & ensure sshd_config compatibility with installed OpenSSH version
+# Validate the configuration with temporary host keys. The entrypoint generates per-container keys.
 RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh /usr/local/etc/sshd_config \
     && chmod +x /usr/local/bin/entrypoint.sh \
     && ssh-keygen -A \
     && ( /usr/sbin/sshd -t -f /usr/local/etc/sshd_config 2>/dev/null \
          || ( sed -i '/^PerSourcePenalties /d' /usr/local/etc/sshd_config \
-              && /usr/sbin/sshd -t -f /usr/local/etc/sshd_config ) )
+              && /usr/sbin/sshd -t -f /usr/local/etc/sshd_config ) ) \
+    && rm -f /etc/ssh/ssh_host_*_key*
 
 EXPOSE 8080 14000-14049
 

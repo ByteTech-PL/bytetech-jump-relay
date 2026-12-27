@@ -1,6 +1,6 @@
 services:
   relay:
-    image: szqub/bytetech-jump-relay:latest
+    image: szqub/bytetech-jump-relay:2.3.0
     build: .
     container_name: bytetech-jump-relay
     restart: unless-stopped

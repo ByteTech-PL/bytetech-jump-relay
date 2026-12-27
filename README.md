@@ -4,13 +4,24 @@
 
 A self-contained, **multi-arch (`linux/amd64` & `linux/arm64`)** Docker container for fast, resilient **reverse SSH tunneling** from remote **Windows, Linux, and macOS** hosts behind NAT, nested RDP, or strict firewalls — **no Cloudflare account, no API keys, and zero third-party binaries on the target machine**.
 
-Version **2.1.0** includes an authenticated Web UI (**ByteTech Brand Kit v1.0 · NET**) with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
+Version **2.3.0** includes an authenticated Web UI (**ByteTech Brand Kit v9 · HexShield C6 / NET**) with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:latest` / `szqub/bytetech-jump-relay:2.1.0` *(multi-arch: `linux/amd64`, `linux/arm64`; legacy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- **Docker Hub:** `szqub/bytetech-jump-relay:2.3.0` *(multi-arch: `linux/amd64`, `linux/arm64`; legacy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Web UI:** `http://127.0.0.1:8090` and ephemeral HTTPS `https://<random>.trycloudflare.com`
 - **Repository:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
+
+## Session profiles and footer in 2.3.0
+
+- Select **PL** or **EN** at sign-in or in the dashboard header. The browser remembers the selection.
+- Open **Profiles → Save and export**. Confirm the operator password and choose a different, long profile passphrase (at least 12 characters). **Save locally** stores an encrypted copy in this browser at the current panel address. **Export .btjr** downloads a portable file. Saved copies can be downloaded or deleted later.
+- A snapshot includes non-revoked slots and their forwards, protocols, destination hosts and ports, usernames and forwarding passwords currently held in memory. It excludes the panel password, login sessions, SSH keys, tokens and live connections.
+- Under **Profiles → Open and import**, choose a saved copy or a file, enter the passphrase and preview the contents without exposing passwords. Review the destinations before selecting **Restore**. Import only trusted files.
+- Fresh slots get new credentials. Local ports may change. Run the new client commands for fresh slots. If the exact configuration is still present after a restart, restore only fills missing passwords in memory. Conflicting configurations are rejected.
+- Export before switching computers, Quick Tunnel addresses or ports, or recreating a container. Local copies are scoped to one browser and origin. Clearing site data removes them. Use HTTPS or loopback. Changing the operator password does not change existing file passphrases.
+- The Relay server encrypts and decrypts profiles in memory. BTJR1 uses AES-256-GCM with a fresh random 96-bit nonce, PBKDF2-HMAC-SHA256 with 600,000 iterations and a random 128-bit salt. Files are limited to 128 KiB. There is no passphrase recovery. Copies can restore configurations even after a session is ended. Protect them and delete obsolete ones.
+- Windows, Linux, Apple and GitHub icons are from [Font Awesome Free 6.7.2](https://fontawesome.com/license/free). See [license and attribution](static/brand/Font-Awesome-LICENSE.txt).
 
 ## 1. How It Works (Architecture)
 
@@ -81,7 +92,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:latest
+  szqub/bytetech-jump-relay:2.3.0
 
 docker logs bytetech-jump-relay
 ```

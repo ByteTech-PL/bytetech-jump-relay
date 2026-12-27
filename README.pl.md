@@ -4,13 +4,24 @@
 
 Samodzielny, **wieloarchitekturowy (`linux/amd64` i `linux/arm64`)** kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów **Windows, Linux i macOS** stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API i bez pobierania binarek na maszynie docelowej**.
 
-Wersja **2.1.0** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v1.0 · NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
+Wersja **2.3.0** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v9 · HexShield C6 / NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:latest` / `szqub/bytetech-jump-relay:2.1.0` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- **Docker Hub:** `szqub/bytetech-jump-relay:2.3.0` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
 - **Repozytorium:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
+
+## Profile sesji i stopka w 2.3.0
+
+- Wybierz **PL** lub **EN** na ekranie logowania lub w nagłówku panelu. Wybrany język zostaje w tej przeglądarce.
+- Wybierz **Profile → Zapis i eksport**. Potwierdź hasło operatora i podaj inne, długie hasło profilu (minimum 12 znaków). **Zapisz lokalnie** umieszcza zaszyfrowaną kopię w przeglądarce pod obecnym adresem panelu. **Eksportuj .btjr** pobiera przenośny plik. Kopię z listy można później pobrać lub usunąć.
+- Zapis obejmuje niezakończone sloty i ich przekierowania, protokoły, hosty, porty docelowe, loginy oraz hasła dostępne w pamięci forwardera w momencie zapisu. Nie przenosi hasła panelu, sesji logowania, kluczy SSH, tokenów ani aktywnych połączeń.
+- **Profile → Otwórz i importuj** pozwala wybrać lokalną kopię albo plik, wpisać hasło, odszyfrować profil i zobaczyć listę bez ujawniania haseł. Sprawdź hosty przed kliknięciem **Przywróć**. Otwieraj wyłącznie zaufane kopie.
+- Nowe sloty dostają świeże dane dostępowe. Lokalne porty mogą się zmienić. Ponownie uruchom polecenia klienta dla nowych slotów. Przy identycznej konfiguracji po restarcie można uzupełnić brakujące hasła w pamięci. Przy konflikcie panel odmawia nadpisania konfiguracji.
+- Przed zmianą komputera, adresu Quick Tunnel, portu albo odtworzeniem kontenera wyeksportuj plik. Kopia lokalna jest przypisana do przeglądarki i adresu, a wyczyszczenie danych witryny ją usuwa. Profil wymaga HTTPS lub adresu pętli zwrotnej. Zmiana hasła operatora nie zmienia hasła już zapisanego pliku.
+- Serwer Relay szyfruje i odszyfrowuje profile w pamięci. Format BTJR1 używa AES-256-GCM z unikatowym losowym nonce 96 bitów, PBKDF2-HMAC-SHA256 z 600 000 iteracji oraz losowej soli 128 bitów. Limit pliku to 128 KiB. Hasła profilu nie można odzyskać. Kopia może odtworzyć konfigurację nawet po zakończeniu sesji. Zadbaj o jej ochronę i usuń niepotrzebne kopie.
+- Ikony Windows, Linux, Apple i GitHub pochodzą z [Font Awesome Free 6.7.2](https://fontawesome.com/license/free). [Licencja i autorstwo](static/brand/Font-Awesome-LICENSE.txt).
 
 ## 1. Jak to działa (architektura)
 
@@ -81,7 +92,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:latest
+  szqub/bytetech-jump-relay:2.3.0
 
 docker logs bytetech-jump-relay
 ```

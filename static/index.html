@@ -12,179 +12,139 @@
   <link rel="stylesheet" href="/static/brand/fonts/fonts.css">
   <link rel="stylesheet" href="/static/brand/bytetech.tokens.css">
   <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?ui=net-2">
 </head>
 <body class="bt-root">
-  <a class="bt-skip-link" href="#main-content">Przejdź do treści</a>
-  <div class="bt-bg-grid" aria-hidden="true"></div>
-
-  <!-- Login View -->
   <main id="login-view" class="login-shell" hidden>
-    <section class="login-card" aria-labelledby="login-title">
-      <svg class="bt-mesh login-mesh" viewBox="0 0 440 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <path class="bt-mesh__line" d="M20 120 L110 48 L220 82 L330 28 L420 96"/>
-        <path class="bt-mesh__line" d="M60 22 L160 98 L270 40 L390 132"/>
-        <path class="bt-mesh__pulse" d="M20 120 L110 48 L220 82 L330 28 L420 96"/>
-        <path class="bt-mesh__pulse" d="M60 22 L160 98 L270 40 L390 132"/>
-        <circle class="bt-mesh__node" cx="110" cy="48" r="2.5"/>
-        <circle class="bt-mesh__node" cx="220" cy="82" r="2.5"/>
-        <circle class="bt-mesh__node" cx="330" cy="28" r="2.5"/>
-        <circle class="bt-mesh__node" cx="160" cy="98" r="2"/>
-        <circle class="bt-mesh__node" cx="270" cy="40" r="2"/>
-      </svg>
-
-      <div class="login-card-inner">
-        <div class="brand-wrap brand-wrap--login">
-          <img
-            src="/static/brand/bytetech-horizontal-net.svg"
-            alt="ByteTech"
-            class="brand-logo"
-            height="48"
-          >
-        </div>
-        <div class="login-heading">
-          <div class="login-brand-row">
-            <img
-              src="/static/brand/bytetech-net-512.png"
-              alt=""
-              class="login-mascot"
-              width="48"
-              height="48"
-            >
-            <p class="bt-eyebrow">BYTETECH · JUMP RELAY</p>
-          </div>
-          <h1 id="login-title" class="bt-heading">Panel dostępu <em>zdalnego</em></h1>
-        </div>
-        <form id="login-form" class="login-form" autocomplete="off">
+    <div class="container login-head"><div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div><img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech"></div>
+    <section class="container login-stage" aria-labelledby="login-title">
+      <div class="login-content">
+        <h1 class="product-title" id="login-title">
+          <img class="net-emblem" src="/static/brand/bytetech-hexshield-net.svg" width="70" height="70" alt="">
+          <img class="wordmark" src="/static/brand/jump-relay.svg" width="5381" height="920" alt="Jump Relay">
+        </h1>
+        <p>Zaloguj się do panelu operatora.</p>
+        <form id="login-form" class="login-form">
           <label for="login-password">Hasło operatora</label>
-          <input
-            id="login-password"
-            type="password"
-            name="password"
-            placeholder="Wprowadź hasło"
-            required
-            autofocus
-          >
+          <div class="password">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+            <input id="login-password" name="password" type="password" autocomplete="current-password"
+              placeholder="Wprowadź hasło" aria-describedby="login-error" required autofocus>
+            <button type="button" id="reveal" aria-label="Pokaż hasło" aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button>
+          </div>
           <p id="login-error" class="form-error" role="alert" hidden></p>
-          <button type="submit" class="btn btn-primary btn-block">Zaloguj</button>
+          <button type="submit" class="btn btn-primary">Zaloguj się <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
         </form>
-        <div class="login-foot">
-          <span class="mono">ByteTech Jump Relay</span>
-        </div>
+      </div>
+      <div class="net-art" aria-hidden="true">
+        <svg viewBox="0 0 760 480" fill="none" stroke="currentColor">
+          <g class="wires">
+            <path d="M0 153H98L204 47H660M0 308H109L194 393H760M38 182H131L192 121H650L735 36M14 278H93L174 359H642L719 282H760M88 235H676L750 161"/>
+            <path class="beam" d="M0 153H98L204 47H660M38 182H131L192 121H650L735 36M14 278H93L174 359H642L719 282H760"/>
+            <circle cx="98" cy="153" r="5"/><circle cx="131" cy="182" r="5"/><circle cx="109" cy="308" r="5"/><circle cx="93" cy="278" r="5"/>
+            <circle cx="650" cy="121" r="5"/><circle cx="642" cy="359" r="5"/><circle cx="676" cy="235" r="5"/>
+          </g>
+        </svg>
+        <img src="/static/brand/bytetech-net-512.png" width="512" height="512" alt="">
       </div>
     </section>
+    <div class="container footer-inner">
+      <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="34" height="22"> ByteTech NET</span>
+      <div class="footer-tools">
+          <div class="systems" role="group" aria-label="Systemy operacyjne">
+            <img class="brand-icon" src="/static/brand/windows.svg" alt="Windows" title="Windows" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/linux.svg" alt="Linux" title="Linux" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/apple.svg" alt="macOS" title="macOS" width="22" height="22">
+          </div>
+          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="22" height="22"> GitHub</a>
+          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl</a>
+        </div>
+    </div>
   </main>
 
-  <!-- Dashboard View -->
   <div id="app-view" class="app-shell" hidden>
+    <a class="bt-skip-link" href="#main-content">Przejdź do treści</a>
     <header class="topbar">
-      <div class="topbar-inner">
-        <div class="topbar-brand">
-          <div class="brand-wrap">
-            <img
-              src="/static/brand/bytetech-horizontal-net.svg"
-              alt="ByteTech"
-              class="brand-logo"
-              height="48"
-            >
-          </div>
-          <div class="product-tag">
-            <span class="product-name">Jump Relay</span>
-            <span class="bt-chip">NET</span>
-          </div>
-        </div>
-
-        <div class="topbar-tunnel" id="cf-pill">
-          <span class="dot dot--waiting" id="cf-dot"></span>
-          <span class="cf-label" id="cf-status-text">Tunel…</span>
-          <code class="mono cf-url" id="cf-url">—</code>
-          <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-cf" disabled>Kopiuj URL</button>
-        </div>
-
+      <div class="container topbar-inner">
+        <img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech">
+        <nav aria-label="Panel operatora">
+          <a href="#sessions">Sesje</a>
+          <a href="#services">Usługi</a>
+          <button type="button" id="open-profiles" class="profiles-button" aria-haspopup="dialog">Profile</button>
+        </nav>
         <div class="topbar-actions">
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-help">Instrukcja</button>
-          <button type="button" class="btn btn-danger btn-sm" id="btn-kill-all" title="Zakończ wszystkie aktywne sesje i forwardy">Zakończ wszystkie</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-logout">Wyloguj</button>
+          <div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div>
+          <button type="button" class="btn btn-ghost" id="btn-help"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Instrukcja</button>
+          <button type="button" class="btn btn-ghost" id="btn-logout"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></svg>Wyloguj</button>
         </div>
       </div>
     </header>
 
     <main id="main-content" class="container">
-      <!-- NET Branch Hero Strip -->
       <section class="relay-hero" aria-label="ByteTech Jump Relay">
-        <div class="relay-hero__copy">
-          <p class="bt-eyebrow">BYTETECH · NET BRANCH</p>
-          <h1 class="bt-heading">Jump <em>Relay</em></h1>
-        </div>
-        <div class="relay-hero__visual">
-          <svg class="bt-mesh relay-hero__mesh" viewBox="0 0 320 110" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-            <path class="bt-mesh__line" d="M10 88 L88 26 L168 68 L242 18 L310 74"/>
-            <path class="bt-mesh__line" d="M36 18 L126 84 L208 30 L294 92"/>
-            <path class="bt-mesh__pulse" d="M10 88 L88 26 L168 68 L242 18 L310 74"/>
-            <path class="bt-mesh__pulse" d="M36 18 L126 84 L208 30 L294 92"/>
-            <circle class="bt-mesh__node" cx="88" cy="26" r="2.5"/>
-            <circle class="bt-mesh__node" cx="168" cy="68" r="2.5"/>
-            <circle class="bt-mesh__node" cx="242" cy="18" r="2.5"/>
-            <circle class="bt-mesh__node" cx="126" cy="84" r="2"/>
-            <circle class="bt-mesh__node" cx="208" cy="30" r="2"/>
-          </svg>
-          <img
-            src="/static/brand/bytetech-net-512.png"
-            alt="ByteTech NET Guardian"
-            class="relay-hero__mascot"
-            width="84"
-            height="84"
-          >
-        </div>
-      </section>
-
-      <!-- KPI Strip -->
-      <section class="kpi-grid" aria-label="Podsumowanie stanu">
-        <article class="kpi-card">
-          <span class="kpi-label">Aktywne sloty</span>
-          <strong class="kpi-value mono" id="kpi-slots">0 / 8</strong>
-          <span class="kpi-sub mono" id="kpi-slot-ports">14000–14031</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">Online teraz</span>
-          <strong class="kpi-value mono kpi-value--ops" id="kpi-online">0</strong>
-          <span class="kpi-sub" id="kpi-poll-state">Odświeżanie co 3s</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">Forwardy usług</span>
-          <strong class="kpi-value mono" id="kpi-forwards">0</strong>
-          <span class="kpi-sub mono" id="kpi-fwd-ports">14032–14049</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">Czas pracy relay</span>
-          <strong class="kpi-value mono" id="kpi-uptime">0s</strong>
-          <span class="kpi-sub mono" id="kpi-cf-state">Quick Tunnel</span>
-        </article>
-      </section>
-
-      <!-- Slots Section -->
-      <section class="panel" aria-labelledby="slots-title">
-        <div class="panel-head">
-          <div>
-            <h2 id="slots-title">Sloty sesji</h2>
+        <div class="relay-copy">
+          <h1 class="product-title">
+            <img class="net-emblem" src="/static/brand/bytetech-hexshield-net.svg" width="70" height="70" alt="">
+            <img class="wordmark" src="/static/brand/jump-relay.svg" width="5381" height="920" alt="Jump Relay">
+          </h1>
+          <div class="topbar-tunnel" id="cf-pill">
+            <span class="tunnel-state"><span class="dot dot--waiting" id="cf-dot"></span><span id="cf-status-text">Tunel…</span></span>
+            <code id="cf-url">—</code>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-cf" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 8h11v13H9zM15 5V3H4v13h2"/></svg>Kopiuj URL</button>
           </div>
+        </div>
+        <div class="net-art" aria-hidden="true">
+        <svg viewBox="0 0 760 480" fill="none" stroke="currentColor">
+          <g class="wires">
+            <path d="M0 153H98L204 47H660M0 308H109L194 393H760M38 182H131L192 121H650L735 36M14 278H93L174 359H642L719 282H760M88 235H676L750 161"/>
+            <path class="beam" d="M0 153H98L204 47H660M38 182H131L192 121H650L735 36M14 278H93L174 359H642L719 282H760"/>
+            <circle cx="98" cy="153" r="5"/><circle cx="131" cy="182" r="5"/><circle cx="109" cy="308" r="5"/><circle cx="93" cy="278" r="5"/>
+            <circle cx="650" cy="121" r="5"/><circle cx="642" cy="359" r="5"/><circle cx="676" cy="235" r="5"/>
+          </g>
+        </svg>
+        <img src="/static/brand/bytetech-net-512.png" width="512" height="512" alt="">
+      </div>
+      </section>
+
+      <section class="kpi-grid" aria-label="Podsumowanie stanu">
+        <div class="metric">
+          <span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1"/></svg>Aktywne sloty</span>
+          <strong id="kpi-slots">—</strong>
+          <small id="kpi-slot-ports">—</small>
+        </div>
+        <div class="metric">
+          <span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Sesje online</span>
+          <strong id="kpi-online">—</strong>
+          <small id="kpi-poll-state">Odświeżanie co 3 s</small>
+        </div>
+        <div class="metric">
+          <span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></svg>Forwardy usług</span>
+          <strong id="kpi-forwards">—</strong>
+          <small id="kpi-fwd-ports">—</small>
+        </div>
+        <div class="metric">
+          <span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2"/></svg>Czas pracy</span>
+          <strong id="kpi-uptime">—</strong>
+          <small id="kpi-cf-state">—</small>
+        </div>
+      </section>
+
+      <section class="panel" id="sessions" aria-labelledby="slots-title">
+        <div class="panel-head">
+          <h2 id="slots-title">Sloty sesji</h2>
           <form id="create-slot-form" class="inline-form" autocomplete="off">
-            <input
-              type="text"
-              id="slot-label-input"
-              maxlength="64"
-              placeholder="Etykieta (np. Biuro-01)"
-              aria-label="Etykieta nowego slotu"
-            >
+            <input type="text" id="slot-label-input" maxlength="64" placeholder="Etykieta, np. Biuro-01" aria-label="Etykieta nowego slotu">
             <button type="submit" class="btn btn-primary">+ Nowy slot</button>
           </form>
         </div>
-
         <div id="slots-list" class="slots-list"></div>
+        <div class="session-end">
+          <button type="button" class="btn btn-danger btn-sm" id="btn-kill-all" title="Zakończ wszystkie aktywne sesje i forwardy"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 9h6v6H9z"/></svg>Zakończ wszystkie</button>
+        </div>
       </section>
 
       <!-- Forwarder Section -->
-      <section class="panel" aria-labelledby="fwd-title">
+      <section class="panel" id="services" aria-labelledby="fwd-title">
         <div class="panel-head">
           <div>
             <h2 id="fwd-title">Forwarder usług</h2>
@@ -253,11 +213,64 @@
 
     <footer class="footer">
       <div class="container footer-inner">
-        <span class="muted">ByteTech Jump Relay</span>
-        <span class="mono muted">Windows · Linux · macOS</span>
+        <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="32" height="20"> ByteTech NET · Jump Relay 2.3.0</span>
+        <div class="footer-tools">
+          <div class="systems" role="group" aria-label="Systemy operacyjne">
+            <img class="brand-icon" src="/static/brand/windows.svg" alt="Windows" title="Windows" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/linux.svg" alt="Linux" title="Linux" width="22" height="22">
+            <img class="brand-icon" src="/static/brand/apple.svg" alt="macOS" title="macOS" width="22" height="22">
+          </div>
+          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="22" height="22"> GitHub</a>
+          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl</a>
+        </div>
       </div>
     </footer>
   </div>
+
+  <dialog id="profiles" aria-labelledby="profile-title" class="profiles">
+    <div class="term-head">
+      <h2 id="profile-title">Profile sesji</h2>
+      <button id="profile-close" type="button" class="btn btn-ghost btn-xs">Zamknij</button>
+    </div>
+    <div class="profile-body">
+      <div class="profile-tabs" role="group" aria-label="Operacja na profilu">
+        <button type="button" data-profile-tab="save" aria-pressed="true">Zapis i eksport</button>
+        <button type="button" data-profile-tab="load" aria-pressed="false">Otwórz i importuj</button>
+      </div>
+      <form id="profile-save" autocomplete="off">
+        <p>Profil zawiera niezakończone sloty oraz ich przekierowania z loginami i hasłami. Klucze SSH, tokeny i hasło operatora pozostają poza plikiem.</p>
+        <strong id="profile-count"></strong>
+        <label>Potwierdź hasło operatora<input type="password" name="operator" autocomplete="current-password" maxlength="1024" required></label>
+        <label>Osobne hasło profilu<input type="password" name="passphrase" autocomplete="new-password" minlength="12" maxlength="256" placeholder="Minimum 12 znaków" required></label>
+        <label>Powtórz hasło profilu<input type="password" name="repeat" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+        <p>Hasła profilu nie można odzyskać. Kopia lokalna jest dostępna tylko w tej przeglądarce pod tym samym adresem panelu. Przed zmianą adresu wyeksportuj plik.</p>
+        <div class="profile-actions">
+          <button type="submit" class="btn btn-ghost" value="save">Zapisz lokalnie</button>
+          <button type="submit" class="btn btn-primary" value="export">Eksportuj .btjr</button>
+        </div>
+      </form>
+      <form id="profile-load" autocomplete="off" hidden>
+        <label>Zapisane w przeglądarce<select id="profile-list"></select></label>
+        <div class="profile-actions">
+          <button type="button" id="profile-export" class="btn btn-ghost btn-sm">Pobierz kopię</button>
+          <button type="button" id="profile-delete" class="btn btn-danger btn-sm">Usuń kopię</button>
+        </div>
+        <label>Importuj zaszyfrowany plik<input id="profile-file" type="file" accept=".btjr"></label>
+        <label>Hasło profilu<input name="passphrase" type="password" autocomplete="off" maxlength="256" required></label>
+        <button id="profile-preview" type="submit" class="btn btn-primary">Odszyfruj i pokaż</button>
+        <section id="profile-review" hidden>
+          <h3>Zawartość profilu</h3>
+          <div id="profile-summary"></div>
+          <p id="profile-impact"></p>
+          <div class="profile-actions">
+            <button type="button" id="profile-store" class="btn btn-ghost">Zapisz kopię</button>
+            <button type="button" id="profile-apply" class="btn btn-primary">Przywróć</button>
+          </div>
+        </section>
+      </form>
+      <p id="profile-message" role="status" hidden></p>
+    </div>
+  </dialog>
 
   <!-- Help / Manual Modal -->
   <div id="help-modal" class="term-modal" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
@@ -270,7 +283,7 @@
         </div>
         <button type="button" class="btn btn-ghost btn-xs" id="help-close">Zamknij</button>
       </div>
-      <div class="help-body">
+      <div class="help-body" data-help="pl">
         <section class="help-section">
           <h3>1. Utworzenie slotu i uruchomienie na hoście zdalnym</h3>
           <ol class="help-list">
@@ -315,9 +328,32 @@
           <h3>5. Zamykanie sesji i bezpieczeństwo</h3>
           <ul class="help-list">
             <li>Przycisk <strong>KILL</strong> na slocie natychmiast unieważnia token, rozłącza sesję i zatrzymuje zdalnego klienta.</li>
-            <li>Przycisk <strong>Zakończ wszystkie</strong> w górnym pasku zamyka wszystkie aktywne sloty i forwardy naraz.</li>
-            <li>Hasła wpisane w formularzu forwardera istnieją wyłącznie w pamięci RAM kontenera — nie są zapisywane na dysku i znikają po restarcie kontenera.</li>
+            <li>Przycisk <strong>Zakończ wszystkie</strong> pod listą slotów zamyka wszystkie aktywne sloty i forwardy naraz.</li>
+            <li>Hasła usług są w pamięci serwera. Zapis profilu umieszcza je w zaszyfrowanej kopii.</li>
           </ul>
+        </section>
+      <section class="help-section"><h3>6. Zaszyfrowane profile</h3><p>Wybierz Profile i zapisz konfigurację w przeglądarce lub wyeksportuj plik .btjr. Użyj osobnego hasła. Na karcie Otwórz i importuj wybierz kopię lub plik, sprawdź podgląd i zatwierdź. Nowe sloty wymagają nowych poleceń klienta. Stare klucze i aktywne połączenia nie są przenoszone.</p></section>
+      </div>
+      <div class="help-body" data-help="en" hidden>
+        <section class="help-section"><h3>1. Session slots</h3>
+          <ol class="help-list"><li>Enter an optional label and choose <strong>+ New slot</strong>.</li>
+          <li>Pick Windows or Linux / macOS on the session card. Copy the command for the authorized remote host and run it there.</li>
+          <li>The status changes from WAITING to ONLINE once the client connects. Green indicators show listening ports.</li></ol>
+        </section>
+        <section class="help-section"><h3>2. Local addresses</h3>
+          <p>Click a port to copy its local address. SOCKS5 is the slot proxy. RDP, WinRM and SSH refer to the connected host.</p>
+        </section>
+        <section class="help-section"><h3>3. Service forwarding</h3>
+          <p>Select the session and enter the destination, port and protocol. A username and password are optional. The panel displays connection status and latency after the test. Use Test to retry.</p>
+        </section>
+        <section class="help-section"><h3>4. Clients</h3>
+          <p>SSH and WinRM use the browser console. HTTP and HTTPS open in a separate tab. RDP provides a connection file. Copy a local address or client command to use another client. Treat commands containing credentials as sensitive.</p>
+        </section>
+        <section class="help-section"><h3>5. Ending sessions</h3>
+          <p>KILL revokes the slot token and key. End all stops active slots and forwards. The service keeps forwarding passwords in memory. An explicit profile export includes them in encrypted form.</p>
+        </section>
+        <section class="help-section"><h3>6. Encrypted profiles</h3>
+          <p>Choose Profiles to save the current configuration in this browser or export a .btjr file. Use a separate passphrase. Under Open and import, select a local copy or file, review the contents, then confirm. New slots need new client commands. The relay never restores an old connection or SSH key.</p>
         </section>
       </div>
     </div>
@@ -335,8 +371,8 @@
         <button type="button" class="btn btn-ghost btn-xs" id="term-close">Zamknij</button>
       </div>
       <form id="term-cred-bar" class="term-cred-bar" autocomplete="off" hidden>
-        <input type="text" id="term-user" placeholder="Login" maxlength="128" required>
-        <input type="password" id="term-pass" placeholder="Hasło" maxlength="256" autocomplete="new-password">
+        <input type="text" id="term-user" aria-label="Login" placeholder="Login" maxlength="128" required>
+        <input type="password" id="term-pass" aria-label="Hasło" placeholder="Hasło" maxlength="256" autocomplete="new-password">
         <button type="submit" class="btn btn-primary btn-sm" id="term-connect">Połącz</button>
       </form>
       <div id="term-container" class="term-container"></div>
@@ -347,6 +383,8 @@
 
   <script src="/static/vendor/xterm.min.js"></script>
   <script src="/static/vendor/addon-fit.min.js"></script>
+  <script src="/static/language.js"></script>
+  <script src="/static/profiles.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
