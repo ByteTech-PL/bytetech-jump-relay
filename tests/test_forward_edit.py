@@ -1,11 +1,12 @@
 """State and profile regressions. No listeners, external hosts or real credentials."""
+import asyncio
 import json
 import os
 import secrets
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -85,6 +86,30 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):
             await self.update(revision=0, active=1)
         self.assertEqual(old, self.fwd)
+
+    async def test_switch_while_initial_measurement_pending(self):
+        app = self.app
+        app.STATE.slots[self.slot]["ports"] = {"socks": 14000}
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def pending(*args):
+            started.set()
+            await resume.wait()
+            raise ConnectionRefusedError("stale result")
+
+        body = app.CreateForwardBody(slot_id=self.slot, target_host="test.invalid",
+                                     target_port=3389, proto="rdp", label="Concurrent")
+        with patch.object(app, "_start_forward_server", AsyncMock()), \
+                patch.object(app, "_socks5_connect", pending):
+            creation = asyncio.create_task(app.api_create_forward(body, None))
+            await asyncio.wait_for(started.wait(), 2)
+            self.fid = next(k for k in app.STATE.forwards if k != self.fid)
+            await self.update(revision=0, active=2)
+            resume.set()
+            result = (await creation)["forward"]
+        self.assertEqual((result["proto"], result["target_port"]), ("ssh", 22))
+        self.assertIsNone(result["last_error"])
+        self.assertIsNone(result["probe_ok"])
 
     async def test_failed_write_preserves_settings(self):
         old = self.fwd.copy()

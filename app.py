@@ -1256,22 +1256,30 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
             raise HTTPException(status_code=500, detail=f"Nie udalo sie uruchomic listenera: {exc}")
         STATE.save()
 
-    probe = await _probe_forward(fid)
-
+    # A poll can expose the row before its initial test completes. An edit
+    # invalidates that measurement, not the already committed creation.
+    try:
+        await _probe_forward(fid)
+    except HTTPException as exc:
+        if exc.status_code != 409 or exc.detail != "edit_stale":
+            raise
+    current_slot = STATE.slots.get(fwd["slot_id"], {})
     return {
         "forward": {
             **fwd,
-            "slot_label": slot.get("label", body.slot_id),
+            "slot_label": current_slot.get("label", fwd["slot_id"]),
+            "service_list": profiles.services_for(fwd).model_dump(),
+            "revision": fwd.get("revision", 0),
             "has_password": bool(rt.password),
-            "running": True,
-            "active_conns": 0,
-            "bytes_in": 0,
-            "bytes_out": 0,
-            "last_error": probe["last_error"],
-            "probe_ok": probe["probe_ok"],
-            "probe_ms": probe["probe_ms"],
-            "probe_banner": probe["probe_banner"],
-            "client_cmd": _build_client_cmd(proto, local_port, fwd["label"], username),
+            "running": rt.server is not None and rt.server.is_serving(),
+            "active_conns": rt.active_conns,
+            "bytes_in": rt.bytes_in,
+            "bytes_out": rt.bytes_out,
+            "last_error": rt.last_error,
+            "probe_ok": rt.probe_ok,
+            "probe_ms": rt.probe_ms,
+            "probe_banner": rt.probe_banner,
+            "client_cmd": _build_client_cmd(fwd["proto"], local_port, fwd["label"], fwd["username"]),
         }
     }
 

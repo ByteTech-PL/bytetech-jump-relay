@@ -564,9 +564,6 @@ html.paused .beam { animation-play-state:paused }
 .bt-input { min-width:0 }
 .bt-input:focus, .bt-control:focus { border-color:var(--bt-accent); outline:2px solid var(--bt-focus); outline-offset:2px }
 .bt-input:not([type=checkbox]) { font-size:14px }
-.bt-input.bt-address { min-height:48px; padding:12px 14px; border-color:#52657D }
-.bt-input.bt-address:hover { border-color:#7E93B0 }
-.bt-input.bt-address:focus { border-color:var(--bt-focus) }
 .table-wrap { margin-top:22px; background:var(--bt-void); border:1px solid var(--bt-border); border-radius:var(--bt-radius-md) }
 .data-table { width:100%; table-layout:fixed; text-align:center; border-collapse:collapse; font-size:13px }
 .data-table th, .data-table td { border-bottom:1px solid var(--bt-border); padding:13px 8px; vertical-align:middle }

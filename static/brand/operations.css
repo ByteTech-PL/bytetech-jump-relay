@@ -86,14 +86,15 @@ html.paused .bt-divider::after, html.paused .edge-sweep, .bt-divider.outside-vie
 @media(prefers-reduced-motion:reduce){.edge-sweep,.bt-divider::after{display:none}}
 /* Controls complement the shared ByteTech v9 fields and buttons. */
 .bt-address, .bt-endpoint, .bt-indicator { font-family:var(--bt-font-code); font-variant-numeric:tabular-nums }
-.bt-address, .bt-control {
+.bt-address:where(:not(.bt-input)), .bt-control:where(:not(.bt-input)) {
   width:100%; min-width:0; min-height:44px; padding:10px 12px;
   background:var(--bt-void); color:var(--bt-white); border:1px solid var(--bt-border);
   border-radius:var(--bt-radius-sm); font-size:14px; text-align:center;
 }
-.bt-address:hover, .bt-control:hover, .bt-tool:hover, .bt-tool:focus-visible {
+.bt-address:where(:not(.bt-input)):hover, .bt-control:where(:not(.bt-input)):hover, .bt-tool:hover, .bt-tool:focus-visible {
   border-color:var(--bt-accent); color:var(--bt-accent);
 }
+.bt-input:is(.bt-address,.bt-control) { min-width:0; text-align:center }
 .bt-control { font-family:var(--bt-font-ui); font-weight:600; text-align-last:center }
 .bt-endpoint {
   display:flex; width:fit-content; max-width:100%; white-space:nowrap;
