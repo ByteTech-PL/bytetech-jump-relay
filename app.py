@@ -364,6 +364,10 @@ def _build_ps_command(base_url: str, token: str) -> str:
     return f'(curl.exe -sk "{base_url}/s/{token}") -join "`n" | iex'
 
 
+def _build_sh_command(base_url: str, token: str) -> str:
+    return f'curl -fsSLk "{base_url}/sh/{token}" | bash'
+
+
 def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], base_url: str) -> Dict[str, Any]:
     sid = slot["id"]
     rt = STATE.slot_rt.setdefault(sid, SlotRuntime())
@@ -388,6 +392,8 @@ def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], b
     token = slot["token"]
     script_url = f"{base_url}/s/{token}"
     ps_cmd = _build_ps_command(base_url, token)
+    sh_script_url = f"{base_url}/sh/{token}"
+    sh_cmd = _build_sh_command(base_url, token)
 
     return {
         "id": sid,
@@ -407,6 +413,8 @@ def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], b
         "revoked_at": slot.get("revoked_at"),
         "script_url": script_url,
         "ps_command": ps_cmd,
+        "sh_script_url": sh_script_url,
+        "sh_command": sh_cmd,
     }
 
 
@@ -1335,6 +1343,347 @@ finally {{
 }}
 """
     return PlainTextResponse(ps_script, media_type="text/plain; charset=utf-8")
+
+
+SH_CLIENT_TEMPLATE = r"""#!/usr/bin/env bash
+# ByteTech Jump Relay - Slot: __LABEL__ (__SLOT_ID__)
+# Zero-dependency Linux / macOS client (ssh + curl + python3 stdlib RFC 6455 WSS proxy)
+set -u
+
+SLOT_ID='__SLOT_ID__'
+SLOT_LABEL='__LABEL_SH__'
+WS_URL='__WS_URL__'
+ALIVE_URL='__ALIVE_URL__'
+PORT_SOCKS='__PORT_SOCKS__'
+PORT_RDP='__PORT_RDP__'
+PORT_WINRM='__PORT_WINRM__'
+PORT_SSH='__PORT_SSH__'
+
+printf '\033[36m=== ByteTech Jump Relay :: %s (%s) ===\033[0m\n' "$SLOT_LABEL" "$SLOT_ID"
+
+for bin in ssh curl python3; do
+  if ! command -v "$bin" >/dev/null 2>&1; then
+    printf '\033[31m[!] Missing required tool: %s\033[0m\n' "$bin" >&2
+    exit 1
+  fi
+done
+
+OS_NAME="$(uname -s 2>/dev/null || echo Linux)"
+if [ "$OS_NAME" = "Darwin" ]; then
+  GUI_LABEL="VNC/ScreenSharing"
+  GUI_TARGET="127.0.0.1:5900"
+else
+  GUI_LABEL="RDP"
+  GUI_TARGET="127.0.0.1:3389"
+fi
+
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/bt_relay_${SLOT_ID}.XXXXXX")"
+KEY_PATH="$WORKDIR/id_ed25519"
+KH_PATH="$WORKDIR/known_hosts"
+PROXY_PY="$WORKDIR/ws_proxy.py"
+
+cleanup() {
+  rm -rf "$WORKDIR" >/dev/null 2>&1 || true
+  printf '\033[90m[OK] Cleaned up temporary key and proxy.\033[0m\n'
+}
+trap cleanup EXIT INT TERM
+
+umask 077
+cat <<'__BT_KEY_EOF__' > "$KEY_PATH"
+__PRIV_KEY__
+__BT_KEY_EOF__
+chmod 600 "$KEY_PATH"
+
+cat <<'__BT_PROXY_EOF__' > "$PROXY_PY"
+import base64
+import os
+import select
+import socket
+import ssl
+import struct
+import sys
+from urllib.parse import urlparse
+
+
+def _recv_exact(sock, buf, n):
+    while len(buf) < n:
+        chunk = sock.recv(65536)
+        if not chunk:
+            return None, buf
+        buf.extend(chunk)
+    out = bytes(buf[:n])
+    del buf[:n]
+    return out, buf
+
+
+def _send_frame(sock, opcode, payload):
+    mask = os.urandom(4)
+    header = bytearray([0x80 | (opcode & 0x0F)])
+    length = len(payload)
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", length))
+    header.extend(mask)
+    masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+def _open_ws(ws_url):
+    parsed = urlparse(ws_url)
+    use_tls = parsed.scheme.lower() == "wss"
+    host = parsed.hostname
+    port = parsed.port or (443 if use_tls else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = path + "?" + parsed.query
+
+    def connect_raw():
+        return socket.create_connection((host, port), timeout=15)
+
+    if use_tls:
+        ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        raw = connect_raw()
+        try:
+            sock = ctx.wrap_socket(raw, server_hostname=host)
+        except ssl.SSLCertVerificationError:
+            raw.close()
+            ctx_insecure = ssl._create_unverified_context()
+            ctx_insecure.minimum_version = ssl.TLSVersion.TLSv1_2
+            raw2 = connect_raw()
+            sock = ctx_insecure.wrap_socket(raw2, server_hostname=host)
+    else:
+        sock = connect_raw()
+
+    sock.settimeout(15)
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    host_hdr = host if (use_tls and port == 443) or (not use_tls and port == 80) else f"{host}:{port}"
+    req = (
+        f"GET {path} HTTP/1.1\r\n"
+        f"Host: {host_hdr}\r\n"
+        f"Upgrade: websocket\r\n"
+        f"Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        f"Sec-WebSocket-Version: 13\r\n"
+        f"\r\n"
+    ).encode("ascii")
+    sock.sendall(req)
+
+    buf = bytearray()
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            sock.close()
+            raise RuntimeError("WebSocket handshake closed prematurely")
+        buf.extend(chunk)
+        if len(buf) > 65536:
+            sock.close()
+            raise RuntimeError("WebSocket handshake headers too large")
+
+    idx = buf.index(b"\r\n\r\n")
+    hdr_bytes = bytes(buf[:idx])
+    del buf[: idx + 4]
+    status_line = hdr_bytes.split(b"\r\n", 1)[0].decode("latin1", errors="replace")
+    if " 101 " not in status_line and not status_line.endswith(" 101"):
+        sock.close()
+        raise RuntimeError(f"WebSocket upgrade rejected: {status_line}")
+
+    sock.settimeout(None)
+    return sock, buf
+
+
+def _drain_frames(sock, buf):
+    while True:
+        if len(buf) < 2:
+            break
+        b1, b2 = buf[0], buf[1]
+        opcode = b1 & 0x0F
+        masked = (b2 & 0x80) != 0
+        length = b2 & 0x7F
+        pos = 2
+        if length == 126:
+            if len(buf) < pos + 2:
+                break
+            length = struct.unpack("!H", buf[pos : pos + 2])[0]
+            pos += 2
+        elif length == 127:
+            if len(buf) < pos + 8:
+                break
+            length = struct.unpack("!Q", buf[pos : pos + 8])[0]
+            pos += 8
+        mask_bytes = None
+        if masked:
+            if len(buf) < pos + 4:
+                break
+            mask_bytes = bytes(buf[pos : pos + 4])
+            pos += 4
+        if len(buf) < pos + length:
+            break
+        payload = bytes(buf[pos : pos + length])
+        del buf[: pos + length]
+        if mask_bytes is not None:
+            payload = bytes(b ^ mask_bytes[i & 3] for i, b in enumerate(payload))
+
+        if opcode in (0x01, 0x02, 0x00):
+            if payload:
+                view = memoryview(payload)
+                written = 0
+                while written < len(view):
+                    written += os.write(1, view[written:])
+        elif opcode == 0x09:  # Ping
+            _send_frame(sock, 0x0A, payload)
+        elif opcode == 0x0A:  # Pong
+            continue
+        elif opcode == 0x08:  # Close
+            return False
+    return True
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(2)
+    ws_url = sys.argv[1]
+    try:
+        sock, buf = _open_ws(ws_url)
+    except Exception as exc:
+        sys.stderr.write(f"[ws_proxy] connect failed: {exc}\n")
+        sys.exit(1)
+
+    try:
+        if buf and not _drain_frames(sock, buf):
+            return
+        stdin_fd = 0
+        while True:
+            rlist, _, _ = select.select([stdin_fd, sock], [], [])
+            if stdin_fd in rlist:
+                data = os.read(stdin_fd, 32768)
+                if not data:
+                    try:
+                        _send_frame(sock, 0x08, b"\x03\xe8")
+                    except Exception:
+                        pass
+                    break
+                _send_frame(sock, 0x02, data)
+            if sock in rlist:
+                while True:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        return
+                    buf.extend(chunk)
+                    if not _drain_frames(sock, buf):
+                        return
+                    if not (isinstance(sock, ssl.SSLSocket) and sock.pending() > 0):
+                        break
+    except (BrokenPipeError, ConnectionError, OSError):
+        pass
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()
+__BT_PROXY_EOF__
+
+slot_alive() {
+  local code
+  code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 8 "$ALIVE_URL" 2>/dev/null || echo '000')"
+  if [ "$code" = "401" ]; then
+    return 1
+  fi
+  return 0
+}
+
+printf '\033[90m[i] OS: %s | Relay ports: SOCKS=%s | %s=%s | WinRM=%s | SSH=%s\033[0m\n' \
+  "$OS_NAME" "$PORT_SOCKS" "$GUI_LABEL" "$PORT_RDP" "$PORT_WINRM" "$PORT_SSH"
+printf '\033[90m[i] Ctrl+C to disconnect locally (or click KILL in the Web UI).\033[0m\n'
+
+BACKOFF=3
+while true; do
+  if ! slot_alive; then
+    printf '\033[31m[X] Slot revoked (KILL) by operator. Exiting.\033[0m\n'
+    break
+  fi
+
+  TS="$(date '+%H:%M:%S')"
+  printf '\033[36m[%s] Connecting tunnel -> %s ...\033[0m\n' "$TS" "$WS_URL"
+  START_TS="$(date +%s)"
+
+  ssh -N -i "$KEY_PATH" \
+    -o BatchMode=yes \
+    -o ExitOnForwardFailure=yes \
+    -o StrictHostKeyChecking=no \
+    -o "UserKnownHostsFile=$KH_PATH" \
+    -o ServerAliveInterval=10 \
+    -o ServerAliveCountMax=2 \
+    -o "ProxyCommand=python3 '$PROXY_PY' '$WS_URL'" \
+    -R "0.0.0.0:${PORT_SOCKS}" \
+    -R "0.0.0.0:${PORT_RDP}:${GUI_TARGET}" \
+    -R "0.0.0.0:${PORT_WINRM}:127.0.0.1:5985" \
+    -R "0.0.0.0:${PORT_SSH}:127.0.0.1:22" \
+    relay@127.0.0.1
+
+  END_TS="$(date +%s)"
+  ELAPSED="$((END_TS - START_TS))"
+
+  if ! slot_alive; then
+    printf '\033[31m[X] Slot revoked (KILL) by operator. Exiting.\033[0m\n'
+    break
+  fi
+
+  if [ "$ELAPSED" -gt 20 ]; then
+    BACKOFF=3
+  else
+    BACKOFF="$((BACKOFF + 3))"
+    [ "$BACKOFF" -gt 15 ] && BACKOFF=15
+  fi
+  TS="$(date '+%H:%M:%S')"
+  printf '\033[33m[%s] Disconnected (after %ss). Retrying in %ss...\033[0m\n' "$TS" "$ELAPSED" "$BACKOFF"
+  sleep "$BACKOFF"
+done
+"""
+
+
+@app.get("/sh/{token}", response_class=PlainTextResponse)
+async def api_slot_sh_script(token: str, request: Request) -> PlainTextResponse:
+    slot = _find_slot_by_token(token)
+    if not slot or slot.get("status") == "revoked":
+        return PlainTextResponse(
+            "printf '\\033[31m[ByteTech Jump Relay] Slot revoked (KILL) or invalid token.\\033[0m\\n' >&2\nexit 1\n",
+            status_code=401,
+        )
+
+    base_url = _public_base_url(request)
+    parsed = urlparse(base_url)
+    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_url = f"{ws_scheme}://{parsed.netloc}/ws/{slot['id']}?token={slot['token']}"
+    alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
+    ports = slot["ports"]
+    sid = slot["id"]
+    raw_label = slot.get("label") or f"Slot {slot['slot_index'] + 1}"
+    label_sh = raw_label.replace("'", "'\"'\"'")
+    priv_key = slot["private_key"].replace("\r\n", "\n").rstrip()
+
+    script = (
+        SH_CLIENT_TEMPLATE.replace("__LABEL_SH__", label_sh)
+        .replace("__LABEL__", raw_label.replace("\n", " "))
+        .replace("__SLOT_ID__", sid)
+        .replace("__WS_URL__", ws_url)
+        .replace("__ALIVE_URL__", alive_url)
+        .replace("__PORT_SOCKS__", str(ports["socks"]))
+        .replace("__PORT_RDP__", str(ports["rdp"]))
+        .replace("__PORT_WINRM__", str(ports["winrm"]))
+        .replace("__PORT_SSH__", str(ports["ssh"]))
+        .replace("__PRIV_KEY__", priv_key)
+    )
+    return PlainTextResponse(script, media_type="text/plain; charset=utf-8")
 
 
 @app.websocket("/ws/{slot_id}")

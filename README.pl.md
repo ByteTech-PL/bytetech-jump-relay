@@ -2,11 +2,11 @@
 
 > English: [README.md](README.md)
 
-Samodzielny kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów Windows stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API, bez instalowania plików `.exe` na maszynie docelowej**.
+Samodzielny, **wieloarchitekturowy (`linux/amd64` i `linux/arm64`)** kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów **Windows, Linux i macOS** stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API i bez pobierania binarek na maszynie docelowej**.
 
-Wersja **v2 (`2.0.0`)** zastępuje proste statyczne sloty v1 pełnym panelem WWW chronionym logowaniem (branding **ByteTech Brand Kit v1.0 · NET**), dynamicznymi slotami z osobnymi kluczami **Ed25519**, auto-reconnectem, zdalnym **`KILL`** (cofającym token i klucz po stronie serwera) oraz wbudowanym forwarderem **SOCKS5 → lokalne porty TCP**.
+Wersja **2.1.0** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v1.0 · NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:latest` / `szqub/bytetech-jump-relay:2.0.0` *(starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- **Docker Hub:** `szqub/bytetech-jump-relay:latest` / `szqub/bytetech-jump-relay:2.1.0` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
 - **Repozytorium:** `ByteTech-PL/bytetech-jump-relay`
 
@@ -17,9 +17,9 @@ Wersja **v2 (`2.0.0`)** zastępuje proste statyczne sloty v1 pełnym panelem WWW
 Cały ruch idzie jako **WebSocket over TLS (`wss://`)** przez darmowy, tymczasowy Cloudflare Quick Tunnel — działa więc także w sieciach, gdzie wychodzący port TCP `22` jest zablokowany, a jedyną otwartą drogą jest HTTPS (`443`).
 
 ```text
-Zdalny Windows (PowerShell 5.1 / 7+, zero .exe)
-  ├─ Inline C# BtWssTcpProxy (ClientWebSocket, TLS 1.2+)
-  └─ Wbudowany ssh.exe (-N -R 0.0.0.0:<socks/rdp/winrm/ssh>)
+Zdalny host (bez zewnętrznych binarek)
+  ├─ Windows: PowerShell 5.1 / 7+ -> C# BtWssTcpProxy (ClientWebSocket, TLS 1.2+) + ssh.exe
+  └─ Linux / macOS: Bash -> python3 stdlib RFC 6455 WSS ProxyCommand + ssh
         │
         │  wss://<losowy>.trycloudflare.com/ws/<slot_id>?token=<token>
         ▼
@@ -44,7 +44,14 @@ Porty na Twoim hoście (wyłącznie 127.0.0.1)
   └─ 127.0.0.1:14032–14049   -> Forwarder SOCKS5 -> wybrane IP:port za tunelem
 ```
 
-### Co dzieje się po uruchomieniu 1-linera na Windowsie klienta
+### Co dzieje się na zdalnym hoście Linux / macOS (`/sh/<token>`)
+1. Sprawdza obecność wbudowanych narzędzi `ssh`, `curl` i `python3` (zero pakietów `pip`, zero zewnętrznych binarek).
+2. Tworzy prywatny katalog tymczasowy (`mktemp -d`) z `trap cleanup EXIT INT TERM`, który po wyjściu kasuje klucz, `known_hosts` i skrypt proxy.
+3. Generuje w nim czyste stdlib proxy **RFC 6455 WebSocket over TLS** (`ws_proxy.py`, TLS 1.2+ z fallbackiem dla self-signed proxy, obsługa `Ping`/`Pong` oraz `ssl.SSLSocket.pending()`).
+4. Wykrywa system (`uname -s`): na **macOS (`Darwin`)** na porcie `rdp` slotu przekierowuje **Screen Sharing / VNC (`127.0.0.1:5900`)**; na **Linuxie** `127.0.0.1:3389`. Dynamiczny `SOCKS5`, `WinRM` i `SSH` (`22`) działają tak samo.
+5. Działa w pętli auto-reconnect (backoff 3–15 s), sprawdzając `GET /api/slot-alive/<token>` — po zdalnym **`KILL`** (`401`) sam kończy pracę i sprząta pliki tymczasowe.
+
+### Co dzieje się po uruchomieniu 1-linera na Windowsie klienta (`/s/<token>`)
 1. Skrypt wymusza **TLS 1.2+** (omija domyślny TLS 1.0 w starszych Windows Server / PowerShell 5.1).
 2. Jeśli działa z uprawnieniami Administratora, sprawdza/uruchamia usługę **WinRM** i ustawia `LocalAccountTokenFilterPolicy = 1` (umożliwia zdalny WinRM dla kont lokalnych).
 3. Kompiluje w pamięci klasę C# 5 **`BtWssTcpProxy`** (zgodną z PowerShell 5.1 i PowerShell 7+), która wystawia lokalny socket loopback i tuneluje strumień TCP przez `ClientWebSocket` do `wss://<host>/ws/<slot_id>?token=<token>`.
@@ -96,11 +103,17 @@ Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
 
 1. Otwórz **`http://127.0.0.1:8090`** (lub tymczasowy link `https://<losowy>.trycloudflare.com` z logów) i zaloguj się hasłem operatora.
 2. W sekcji **Sloty tuneli** wpisz opcjonalną etykietę (np. `Klient-DC01`) i kliknij **`+ Nowy slot`**.
-3. Skopiuj gotowy 1-liner przyciskiem **`Kopiuj PS`** i wklej go w PowerShellu na hoście docelowym (najlepiej jako Administrator):
-   ```powershell
-   (curl.exe -sk "https://<losowy>.trycloudflare.com/s/<token>") -join "`n" | iex
-   ```
-   Użycie `curl.exe -sk` omija błędy domyślnego TLS 1.0 i starych certyfikatów CA spotykane przy `irm` w Windows PowerShell 5.1.
+3. Wybierz zakładkę **`Windows (PS)` / `Linux / macOS`** na karcie slotu i skopiuj gotowy 1-liner:
+   - **Windows (PowerShell, najlepiej jako Administrator):**
+     ```powershell
+     (curl.exe -sk "https://<losowy>.trycloudflare.com/s/<token>") -join "`n" | iex
+     ```
+     Użycie `curl.exe -sk` omija błędy domyślnego TLS 1.0 i starych certyfikatów CA spotykane przy `irm` w Windows PowerShell 5.1.
+   - **Linux / macOS (Bash):**
+     ```bash
+     curl -fsSLk "https://<losowy>.trycloudflare.com/sh/<token>" | bash
+     ```
+     Korzysta wyłącznie ze standardowych `ssh`, `curl` i `python3`. Na macOS port `rdp` slotu automatycznie przekierowuje Screen Sharing / VNC (`127.0.0.1:5900`).
 4. Po kilku sekundach slot zmieni status na **`ONLINE`**, pokazując IP źródłowe, uptime, transfer `RX / TX` i aktywne porty lokalne (kliknięcie kopiuje `127.0.0.1:<port>`).
 5. Aby natychmiast odciąć zdalnego klienta (również jeśli zostawiłeś okno otwarte na hoście klienta), kliknij **`KILL`** przy slocie (lub **`Kill All`** w górnym pasku):
    - unieważnia token slotu,
@@ -198,7 +211,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — zarządzanie slotami
 - `POST /api/slots/{id}/kill` / `POST /api/kill-all` — natychmiastowe unieważnienie slotu/slotów
 - `GET /api/forwards` / `POST /api/forwards` / `DELETE /api/forwards/{id}` — forwarder SOCKS5
-- `GET /s/{token}` / `GET /api/slot-alive/{token}` — skrypt klienta i kontrola ważności tokenu
+- `GET /s/{token}` / `GET /sh/{token}` — skrypty klienta dla Windows (PowerShell) oraz Linux/macOS (Bash)
+- `GET /api/slot-alive/{token}` — kontrola ważności tokenu (`200` / `401`)
 - `WS /ws/{slot_id}?token=...` — binarny mostek WebSocket ↔ `sshd` (`127.0.0.1:2222`)
 
 ---

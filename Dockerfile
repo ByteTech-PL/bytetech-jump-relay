@@ -1,5 +1,7 @@
 FROM python:3.12-slim
 
+ARG TARGETARCH=amd64
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DEBIAN_FRONTEND=noninteractive
@@ -13,8 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install cloudflared (latest amd64 binary)
-RUN curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+# Install cloudflared for target architecture (amd64 / arm64)
+RUN ARCH="${TARGETARCH:-amd64}" \
+    && curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH}" \
         -o /usr/local/bin/cloudflared \
     && chmod +x /usr/local/bin/cloudflared \
     && cloudflared --version

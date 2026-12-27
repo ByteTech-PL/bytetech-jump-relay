@@ -2,11 +2,11 @@
 
 > Polski: [README.pl.md](README.pl.md)
 
-A self-contained Docker container for fast, resilient **reverse SSH tunneling** from remote Windows hosts behind NAT, nested RDP, or strict firewalls — **no Cloudflare account, no API keys, and no `.exe` downloads on the target machine**.
+A self-contained, **multi-arch (`linux/amd64` & `linux/arm64`)** Docker container for fast, resilient **reverse SSH tunneling** from remote **Windows, Linux, and macOS** hosts behind NAT, nested RDP, or strict firewalls — **no Cloudflare account, no API keys, and zero third-party binaries on the target machine**.
 
-Version **2.0.0** replaces the static v1 slots with an authenticated Web UI (**ByteTech Brand Kit v1.0 · NET**), dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), and a built-in **SOCKS5 → local TCP port forwarder**.
+Version **2.1.0** includes an authenticated Web UI (**ByteTech Brand Kit v1.0 · NET**) with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:latest` / `szqub/bytetech-jump-relay:2.0.0` *(legacy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- **Docker Hub:** `szqub/bytetech-jump-relay:latest` / `szqub/bytetech-jump-relay:2.1.0` *(multi-arch: `linux/amd64`, `linux/arm64`; legacy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Web UI:** `http://127.0.0.1:8090` and ephemeral HTTPS `https://<random>.trycloudflare.com`
 - **Repository:** `ByteTech-PL/bytetech-jump-relay`
 
@@ -17,9 +17,9 @@ Version **2.0.0** replaces the static v1 slots with an authenticated Web UI (**B
 All transport runs over **WebSocket over TLS (`wss://`)** through a free ephemeral Cloudflare Quick Tunnel — so it works even on networks where outbound TCP `22` is blocked and only HTTPS (`443`) is allowed.
 
 ```text
-Remote Windows Host (PowerShell 5.1 / 7+, zero .exe)
-  ├─ Inline C# BtWssTcpProxy (ClientWebSocket, TLS 1.2+)
-  └─ Built-in ssh.exe (-N -R 0.0.0.0:<socks/rdp/winrm/ssh>)
+Remote Host (zero external binaries)
+  ├─ Windows: PowerShell 5.1 / 7+ -> C# BtWssTcpProxy (ClientWebSocket, TLS 1.2+) + ssh.exe
+  └─ Linux / macOS: Bash -> python3 stdlib RFC 6455 WSS ProxyCommand + ssh
         │
         │  wss://<random>.trycloudflare.com/ws/<slot_id>?token=<token>
         ▼
@@ -44,7 +44,14 @@ Local Ports on Your Host (127.0.0.1 only)
   └─ 127.0.0.1:14032–14049   -> Built-in SOCKS5 -> local TCP port forwarder
 ```
 
-### What Happens on the Remote Windows Host
+### What Happens on the Remote Linux / macOS Host (`/sh/<token>`)
+1. Checks built-in `ssh`, `curl`, and `python3` (zero `pip` packages, zero external downloads).
+2. Creates a private temp directory (`mktemp -d`) with `trap cleanup EXIT INT TERM` that removes the temporary key, `known_hosts`, and proxy script on exit.
+3. Writes an embedded pure-stdlib **RFC 6455 WebSocket-over-TLS** `ProxyCommand` (`ws_proxy.py`, TLS 1.2+ with fallback for self-signed corporate proxies, handles `Ping`/`Pong` and `ssl.SSLSocket.pending()`).
+4. Detects OS (`uname -s`): on **macOS (`Darwin`)**, forwards **Screen Sharing / VNC (`127.0.0.1:5900`)** on the slot's `rdp` port; on **Linux**, forwards `127.0.0.1:3389`. Dynamic `SOCKS5`, `WinRM`, and `SSH` (`22`) are forwarded identically.
+5. Loops with auto-reconnect (3–15s backoff), checking `GET /api/slot-alive/<token>` — exits cleanly on `401` after remote **`KILL`**.
+
+### What Happens on the Remote Windows Host (`/s/<token>`)
 1. Forces **TLS 1.2+** (works around older Windows Server / PowerShell 5.1 defaulting to TLS 1.0).
 2. When running elevated (Administrator), checks/starts the **WinRM** service and sets `LocalAccountTokenFilterPolicy = 1` (enables WinRM for local administrator accounts).
 3. Compiles an in-memory **C# 5** `BtWssTcpProxy` class (compatible with both Windows PowerShell 5.1 and PowerShell 7+), bridging a local loopback port to `wss://<host>/ws/<slot_id>?token=<token>` via `ClientWebSocket`.
@@ -96,11 +103,17 @@ Copy `.env.example` to `.env` to override defaults:
 
 1. Open **`http://127.0.0.1:8090`** (or the `https://<random>.trycloudflare.com` URL from container logs) and sign in.
 2. In **Sloty tuneli**, enter an optional label (e.g. `Client-DC01`) and click **`+ Nowy slot`**.
-3. Click **`Kopiuj PS`** and paste the one-liner into PowerShell on the target Windows machine (ideally as Administrator):
-   ```powershell
-   (curl.exe -sk "https://<random>.trycloudflare.com/s/<token>") -join "`n" | iex
-   ```
-   Using `curl.exe -sk` avoids TLS 1.0 and older CA bundle errors that `Invoke-RestMethod` can hit on Windows PowerShell 5.1.
+3. Use the **`Windows (PS)` / `Linux / macOS`** toggle on the slot card and copy the one-liner:
+   - **Windows (PowerShell, ideally Administrator):**
+     ```powershell
+     (curl.exe -sk "https://<random>.trycloudflare.com/s/<token>") -join "`n" | iex
+     ```
+     Using `curl.exe -sk` avoids TLS 1.0 and older CA bundle errors that `Invoke-RestMethod` can hit on Windows PowerShell 5.1.
+   - **Linux / macOS (Bash):**
+     ```bash
+     curl -fsSLk "https://<random>.trycloudflare.com/sh/<token>" | bash
+     ```
+     Uses only built-in `ssh`, `curl`, and `python3`. On macOS, the slot's `rdp` port automatically forwards Screen Sharing / VNC (`127.0.0.1:5900`).
 4. Within seconds the slot turns **`ONLINE`**, displaying client IP, uptime, `RX / TX` bytes, and live local ports (click any chip to copy `127.0.0.1:<port>`).
 5. To immediately revoke access (even if a terminal was left open on the remote host), click **`KILL`** on the slot (or **`Kill All`** in the top bar):
    - invalidates the slot token,
@@ -198,7 +211,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — slot lifecycle
 - `POST /api/slots/{id}/kill` / `POST /api/kill-all` — instant remote revocation
 - `GET /api/forwards` / `POST /api/forwards` / `DELETE /api/forwards/{id}` — SOCKS5 port forwarder
-- `GET /s/{token}` / `GET /api/slot-alive/{token}` — client script & token liveness check
+- `GET /s/{token}` / `GET /sh/{token}` — Windows PowerShell & Linux/macOS Bash client scripts
+- `GET /api/slot-alive/{token}` — token liveness check (`200` / `401`)
 - `WS /ws/{slot_id}?token=...` — binary WebSocket ↔ `sshd` (`127.0.0.1:2222`) bridge
 
 ---

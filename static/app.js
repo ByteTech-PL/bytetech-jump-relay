@@ -51,6 +51,7 @@
   let toastTimer = null;
   let currentCfUrl = "";
   let cachedSlots = [];
+  let selectedOs = "win"; // "win" | "unix"
 
   function showToast(msg, isError = false) {
     toastEl.textContent = msg;
@@ -248,12 +249,20 @@
           })
           .join("");
 
+        const activeCmd = selectedOs === "unix" ? s.sh_command : s.ps_command;
+        const copyLabel = selectedOs === "unix" ? "Kopiuj Bash" : "Kopiuj PS";
         const cmdHtml =
           s.status === "revoked"
             ? `<div class="cmd-box"><code class="muted">Slot unieważniony (KILL) — klucz i token zostały cofnięte.</code></div>`
-            : `<div class="cmd-box">
-                 <code>${escHtml(s.ps_command)}</code>
-                 <button type="button" class="btn btn-primary btn-xs" data-copy-ps="${escHtml(s.id)}">Kopiuj PS</button>
+            : `<div class="cmd-wrap">
+                 <div class="os-tabs" role="tablist" aria-label="System operacyjny klienta">
+                   <button type="button" class="os-tab ${selectedOs === "win" ? "os-tab--active" : ""}" data-os="win">Windows (PS)</button>
+                   <button type="button" class="os-tab ${selectedOs === "unix" ? "os-tab--active" : ""}" data-os="unix">Linux / macOS</button>
+                 </div>
+                 <div class="cmd-box">
+                   <code>${escHtml(activeCmd)}</code>
+                   <button type="button" class="btn btn-primary btn-xs" data-copy-cmd="${escHtml(s.id)}">${copyLabel}</button>
+                 </div>
                </div>`;
 
         const metaParts = [
@@ -416,10 +425,23 @@
       copyText(copyBtn.dataset.copy, `Skopiowano ${copyBtn.dataset.copy}`);
       return;
     }
-    const copyPsBtn = e.target.closest("[data-copy-ps]");
-    if (copyPsBtn) {
-      const slot = cachedSlots.find((s) => s.id === copyPsBtn.dataset.copyPs);
-      if (slot) copyText(slot.ps_command, "Skopiowano polecenie PowerShell");
+    const osBtn = e.target.closest("[data-os]");
+    if (osBtn) {
+      selectedOs = osBtn.dataset.os === "unix" ? "unix" : "win";
+      renderSlots(cachedSlots);
+      return;
+    }
+    const copyCmdBtn = e.target.closest("[data-copy-cmd]");
+    if (copyCmdBtn) {
+      const slot = cachedSlots.find((s) => s.id === copyCmdBtn.dataset.copyCmd);
+      if (slot) {
+        const text = selectedOs === "unix" ? slot.sh_command : slot.ps_command;
+        const msg =
+          selectedOs === "unix"
+            ? "Skopiowano polecenie Linux / macOS"
+            : "Skopiowano polecenie PowerShell";
+        copyText(text, msg);
+      }
       return;
     }
     const killBtn = e.target.closest("[data-kill]");
