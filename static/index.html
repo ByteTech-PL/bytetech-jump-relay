@@ -3,46 +3,74 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050811">
   <title>ByteTech Jump Relay</title>
   <link rel="icon" href="/static/brand/favicon.ico" sizes="any">
   <link rel="icon" href="/static/brand/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/brand/favicon-180.png">
+  <link rel="manifest" href="/static/brand/site.webmanifest">
+  <link rel="stylesheet" href="/static/brand/fonts/fonts.css">
   <link rel="stylesheet" href="/static/brand/bytetech.tokens.css">
+  <link rel="stylesheet" href="/static/vendor/xterm.css">
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
+<body class="bt-root">
+  <a class="bt-skip-link" href="#main-content">Przejdź do treści</a>
   <div class="bt-bg-grid" aria-hidden="true"></div>
 
   <!-- Login View -->
   <main id="login-view" class="login-shell" hidden>
     <section class="login-card" aria-labelledby="login-title">
-      <div class="brand-wrap brand-wrap--login">
-        <img
-          src="/static/brand/bytetech-horizontal-net.svg"
-          alt="ByteTech"
-          class="brand-logo"
-          height="48"
-        >
-      </div>
-      <div class="login-heading">
-        <span class="branch-badge">NET · JUMP RELAY</span>
-        <h1 id="login-title">Panel tuneli wstecznych</h1>
-        <p class="muted">Zaloguj się hasłem operatora, aby zarządzać slotami WSS, sesjami SSH i forwarderem SOCKS5.</p>
-      </div>
-      <form id="login-form" class="login-form" autocomplete="off">
-        <label for="login-password">Hasło operatora</label>
-        <input
-          id="login-password"
-          type="password"
-          name="password"
-          placeholder="Wprowadź hasło"
-          required
-          autofocus
-        >
-        <p id="login-error" class="form-error" role="alert" hidden></p>
-        <button type="submit" class="btn btn-primary btn-block">Zaloguj</button>
-      </form>
-      <div class="login-foot">
-        <span class="mono">MVP 1 · Zero-.exe PowerShell + OpenSSH WSS</span>
+      <svg class="bt-mesh login-mesh" viewBox="0 0 440 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <path class="bt-mesh__line" d="M20 120 L110 48 L220 82 L330 28 L420 96"/>
+        <path class="bt-mesh__line" d="M60 22 L160 98 L270 40 L390 132"/>
+        <path class="bt-mesh__pulse" d="M20 120 L110 48 L220 82 L330 28 L420 96"/>
+        <path class="bt-mesh__pulse" d="M60 22 L160 98 L270 40 L390 132"/>
+        <circle class="bt-mesh__node" cx="110" cy="48" r="2.5"/>
+        <circle class="bt-mesh__node" cx="220" cy="82" r="2.5"/>
+        <circle class="bt-mesh__node" cx="330" cy="28" r="2.5"/>
+        <circle class="bt-mesh__node" cx="160" cy="98" r="2"/>
+        <circle class="bt-mesh__node" cx="270" cy="40" r="2"/>
+      </svg>
+
+      <div class="login-card-inner">
+        <div class="brand-wrap brand-wrap--login">
+          <img
+            src="/static/brand/bytetech-horizontal-net.svg"
+            alt="ByteTech"
+            class="brand-logo"
+            height="48"
+          >
+        </div>
+        <div class="login-heading">
+          <div class="login-brand-row">
+            <img
+              src="/static/brand/bytetech-net-512.png"
+              alt=""
+              class="login-mascot"
+              width="48"
+              height="48"
+            >
+            <p class="bt-eyebrow">BYTETECH · JUMP RELAY</p>
+          </div>
+          <h1 id="login-title" class="bt-heading">Panel dostępu <em>zdalnego</em></h1>
+        </div>
+        <form id="login-form" class="login-form" autocomplete="off">
+          <label for="login-password">Hasło operatora</label>
+          <input
+            id="login-password"
+            type="password"
+            name="password"
+            placeholder="Wprowadź hasło"
+            required
+            autofocus
+          >
+          <p id="login-error" class="form-error" role="alert" hidden></p>
+          <button type="submit" class="btn btn-primary btn-block">Zaloguj</button>
+        </form>
+        <div class="login-foot">
+          <span class="mono">ByteTech Jump Relay</span>
+        </div>
       </div>
     </section>
   </main>
@@ -62,25 +90,54 @@
           </div>
           <div class="product-tag">
             <span class="product-name">Jump Relay</span>
-            <span class="branch-badge">NET</span>
+            <span class="bt-chip">NET</span>
           </div>
         </div>
 
         <div class="topbar-tunnel" id="cf-pill">
           <span class="dot dot--waiting" id="cf-dot"></span>
-          <span class="cf-label" id="cf-status-text">Cloudflare…</span>
+          <span class="cf-label" id="cf-status-text">Tunel…</span>
           <code class="mono cf-url" id="cf-url">—</code>
           <button type="button" class="btn btn-ghost btn-xs" id="btn-copy-cf" disabled>Kopiuj URL</button>
         </div>
 
         <div class="topbar-actions">
-          <button type="button" class="btn btn-danger btn-sm" id="btn-kill-all" title="Zakończ wszystkie aktywne sloty i forwardy">Kill All</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-help">Instrukcja</button>
+          <button type="button" class="btn btn-danger btn-sm" id="btn-kill-all" title="Zakończ wszystkie aktywne sesje i forwardy">Zakończ wszystkie</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-logout">Wyloguj</button>
         </div>
       </div>
     </header>
 
-    <main class="container">
+    <main id="main-content" class="container">
+      <!-- NET Branch Hero Strip -->
+      <section class="relay-hero" aria-label="ByteTech Jump Relay">
+        <div class="relay-hero__copy">
+          <p class="bt-eyebrow">BYTETECH · NET BRANCH</p>
+          <h1 class="bt-heading">Jump <em>Relay</em></h1>
+        </div>
+        <div class="relay-hero__visual">
+          <svg class="bt-mesh relay-hero__mesh" viewBox="0 0 320 110" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <path class="bt-mesh__line" d="M10 88 L88 26 L168 68 L242 18 L310 74"/>
+            <path class="bt-mesh__line" d="M36 18 L126 84 L208 30 L294 92"/>
+            <path class="bt-mesh__pulse" d="M10 88 L88 26 L168 68 L242 18 L310 74"/>
+            <path class="bt-mesh__pulse" d="M36 18 L126 84 L208 30 L294 92"/>
+            <circle class="bt-mesh__node" cx="88" cy="26" r="2.5"/>
+            <circle class="bt-mesh__node" cx="168" cy="68" r="2.5"/>
+            <circle class="bt-mesh__node" cx="242" cy="18" r="2.5"/>
+            <circle class="bt-mesh__node" cx="126" cy="84" r="2"/>
+            <circle class="bt-mesh__node" cx="208" cy="30" r="2"/>
+          </svg>
+          <img
+            src="/static/brand/bytetech-net-512.png"
+            alt="ByteTech NET Guardian"
+            class="relay-hero__mascot"
+            width="84"
+            height="84"
+          >
+        </div>
+      </section>
+
       <!-- KPI Strip -->
       <section class="kpi-grid" aria-label="Podsumowanie stanu">
         <article class="kpi-card">
@@ -94,7 +151,7 @@
           <span class="kpi-sub" id="kpi-poll-state">Odświeżanie co 3s</span>
         </article>
         <article class="kpi-card">
-          <span class="kpi-label">Forwardy SOCKS5</span>
+          <span class="kpi-label">Forwardy usług</span>
           <strong class="kpi-value mono" id="kpi-forwards">0</strong>
           <span class="kpi-sub mono" id="kpi-fwd-ports">14032–14049</span>
         </article>
@@ -109,15 +166,14 @@
       <section class="panel" aria-labelledby="slots-title">
         <div class="panel-head">
           <div>
-            <h2 id="slots-title">Sloty tuneli</h2>
-            <p class="muted">Każdy slot ma osobny klucz Ed25519, token, porty SOCKS5/RDP/WinRM/SSH i natychmiastowy zdalny <span class="mono">KILL</span>.</p>
+            <h2 id="slots-title">Sloty sesji</h2>
           </div>
           <form id="create-slot-form" class="inline-form" autocomplete="off">
             <input
               type="text"
               id="slot-label-input"
               maxlength="64"
-              placeholder="Etykieta (np. Klient-DC01)"
+              placeholder="Etykieta (np. Biuro-01)"
               aria-label="Etykieta nowego slotu"
             >
             <button type="submit" class="btn btn-primary">+ Nowy slot</button>
@@ -127,12 +183,11 @@
         <div id="slots-list" class="slots-list"></div>
       </section>
 
-      <!-- SOCKS5 Forwarder Section -->
+      <!-- Forwarder Section -->
       <section class="panel" aria-labelledby="fwd-title">
         <div class="panel-head">
           <div>
-            <h2 id="fwd-title">Forwarder SOCKS5 → lokalny port</h2>
-            <p class="muted">Wystawia wybrane hosty z sieci klienta przez SOCKS5 aktywnego slotu jako zwykłe porty <span class="mono">127.0.0.1:14032–14049</span>.</p>
+            <h2 id="fwd-title">Forwarder usług</h2>
           </div>
         </div>
 
@@ -143,11 +198,11 @@
           </div>
           <div class="field">
             <label for="fwd-label">Etykieta</label>
-            <input type="text" id="fwd-label" maxlength="64" placeholder="np. SW-01 / HV-01">
+            <input type="text" id="fwd-label" maxlength="64" placeholder="np. Router-01 / Serwer-01">
           </div>
           <div class="field field--grow">
-            <label for="fwd-host">Host docelowy (w sieci klienta)</label>
-            <input type="text" id="fwd-host" maxlength="255" placeholder="np. 192.168.10.1" required>
+            <label for="fwd-host">Host docelowy</label>
+            <input type="text" id="fwd-host" maxlength="255" placeholder="np. 192.168.1.1" required>
           </div>
           <div class="field field--port">
             <label for="fwd-port">Port</label>
@@ -163,6 +218,14 @@
               <option value="http">HTTP</option>
               <option value="tcp">TCP</option>
             </select>
+          </div>
+          <div class="field field--cred">
+            <label for="fwd-user">Login (opc.)</label>
+            <input type="text" id="fwd-user" maxlength="128" placeholder="np. admin">
+          </div>
+          <div class="field field--cred">
+            <label for="fwd-pass">Hasło (opc.)</label>
+            <input type="password" id="fwd-pass" maxlength="256" placeholder="w pamięci sesji" autocomplete="new-password">
           </div>
           <div class="field field--btn">
             <button type="submit" class="btn btn-primary">+ Dodaj forward</button>
@@ -190,14 +253,100 @@
 
     <footer class="footer">
       <div class="container footer-inner">
-        <span class="muted">ByteTech Jump Relay · NET Branch</span>
-        <span class="mono muted">Windows · Linux · macOS · Multi-arch Docker (amd64/arm64)</span>
+        <span class="muted">ByteTech Jump Relay</span>
+        <span class="mono muted">Windows · Linux · macOS</span>
       </div>
     </footer>
   </div>
 
+  <!-- Help / Manual Modal -->
+  <div id="help-modal" class="term-modal" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+    <div class="term-backdrop" id="help-backdrop"></div>
+    <div class="term-dialog help-dialog">
+      <div class="term-head">
+        <div class="term-head-left">
+          <span class="term-title" id="help-title">Instrukcja obsługi</span>
+          <span class="bt-chip">NET</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-xs" id="help-close">Zamknij</button>
+      </div>
+      <div class="help-body">
+        <section class="help-section">
+          <h3>1. Utworzenie slotu i uruchomienie na hoście zdalnym</h3>
+          <ol class="help-list">
+            <li>W sekcji <strong>Sloty sesji</strong> wpisz opcjonalną etykietę (np. <code>Biuro-01</code>) i kliknij <strong>+ Nowy slot</strong>.</li>
+            <li>Na karcie slotu wybierz system hosta zdalnego: <strong>Windows (PS)</strong> lub <strong>Linux / macOS</strong>.</li>
+            <li>Kliknij <strong>Kopiuj PS</strong> / <strong>Kopiuj Bash</strong> i uruchom skopiowane polecenie na hoście docelowym (PowerShell / terminal).</li>
+            <li>Po nawiązaniu połączenia status slotu zmieni się z <code>OCZEKUJE</code> na <code>ONLINE</code>, a kafelki portów zaświecą się na zielono.</li>
+          </ol>
+        </section>
+
+        <section class="help-section">
+          <h3>2. Porty bezpośrednie slotu i SOCKS5</h3>
+          <ul class="help-list">
+            <li>Kliknięcie dowolnego kafelka portu na karcie slotu kopiuje adres <code>127.0.0.1:PORT</code> do schowka.</li>
+            <li><strong>SOCKS5</strong> (np. <code>127.0.0.1:14000</code> dla Slotu 1; kolejne sloty co 4 porty: <code>14004</code>, <code>14008</code>…) pozwala podpiąć bezpośrednio Electerm, klienta SSH lub przeglądarkę jako <code>socks5://127.0.0.1:14000</code> i łączyć się z dowolnym adresem IP w sieci zdalnej bez dodawania pojedynczych forwardów.</li>
+            <li><strong>RDP / WinRM / SSH</strong> na karcie slotu wystawiają usługi samego hosta, na którym uruchomiono polecenie.</li>
+          </ul>
+        </section>
+
+        <section class="help-section">
+          <h3>3. Forwarder usług i test połączenia</h3>
+          <ol class="help-list">
+            <li>W sekcji <strong>Forwarder usług</strong> wybierz aktywny <strong>Slot</strong>, podaj <strong>Host docelowy</strong> (IP lub nazwę widoczną z hosta zdalnego), <strong>Port</strong> i <strong>Protokół</strong>.</li>
+            <li>Opcjonalnie wpisz <strong>Login</strong> i <strong>Hasło</strong> — posłużą do automatycznego logowania z panelu (hasło przechowywane jest wyłącznie w pamięci sesji).</li>
+            <li>Po kliknięciu <strong>+ Dodaj forward</strong> panel od razu wykonuje test osiągalności TCP (oraz odczyt bannera SSH) i ustawia status <code>ONLINE (ms)</code> albo <code>BRAK POŁĄCZENIA</code>.</li>
+            <li>Przycisk <strong>Test</strong> przy każdym wierszu pozwala w dowolnej chwili ponowić sprawdzenie połączenia.</li>
+          </ol>
+        </section>
+
+        <section class="help-section">
+          <h3>4. Łączenie jednym kliknięciem wg protokołu</h3>
+          <ul class="help-list">
+            <li><strong>SSH</strong>: przycisk <strong>Konsola</strong> otwiera wbudowany terminal w przeglądarce i automatycznie loguje zapisanym loginem i hasłem.</li>
+            <li><strong>WinRM</strong>: przycisk <strong>Konsola</strong> otwiera terminal PowerShell w przeglądarce (NTLM z fallbackiem na Basic). Jeśli podano hasło, <strong>Kopiuj PS</strong> kopiuje gotowe polecenie PowerShell z <code>PSCredential</code>.</li>
+            <li><strong>HTTP / HTTPS</strong>: przycisk <strong>Otwórz</strong> uruchamia usługę w nowej karcie przez wbudowane proxy (obsługuje certyfikaty self-signed i wstrzykuje Basic Auth przy zapisanym loginie/haśle).</li>
+            <li><strong>RDP</strong>: przycisk <strong>Pobierz .rdp</strong> pobiera gotowy profil pod <code>mstsc</code> z wypełnionym adresem i loginem. Jeśli podano hasło, <strong>Kopiuj auto-login</strong> kopiuje polecenie <code>cmdkey + mstsc</code> do szybkiego uruchomienia w PowerShell.</li>
+            <li>Kolumna <strong>Lokalny adres</strong> (<code>127.0.0.1:14032–14049</code>) oraz <strong>Komenda klienta</strong> kopiują dane po kliknięciu jako wygodny fallback dla własnych klientów.</li>
+          </ul>
+        </section>
+
+        <section class="help-section">
+          <h3>5. Zamykanie sesji i bezpieczeństwo</h3>
+          <ul class="help-list">
+            <li>Przycisk <strong>KILL</strong> na slocie natychmiast unieważnia token, rozłącza sesję i zatrzymuje zdalnego klienta.</li>
+            <li>Przycisk <strong>Zakończ wszystkie</strong> w górnym pasku zamyka wszystkie aktywne sloty i forwardy naraz.</li>
+            <li>Hasła wpisane w formularzu forwardera istnieją wyłącznie w pamięci RAM kontenera — nie są zapisywane na dysku i znikają po restarcie kontenera.</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Browser Terminal Modal -->
+  <div id="term-modal" class="term-modal" role="dialog" aria-modal="true" aria-labelledby="term-title" hidden>
+    <div class="term-backdrop" id="term-backdrop"></div>
+    <div class="term-dialog">
+      <div class="term-head">
+        <div class="term-head-left">
+          <span class="term-title" id="term-title">Konsola</span>
+          <span class="status-pill status-pill--waiting" id="term-status">Gotowy</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-xs" id="term-close">Zamknij</button>
+      </div>
+      <form id="term-cred-bar" class="term-cred-bar" autocomplete="off" hidden>
+        <input type="text" id="term-user" placeholder="Login" maxlength="128" required>
+        <input type="password" id="term-pass" placeholder="Hasło" maxlength="256" autocomplete="new-password">
+        <button type="submit" class="btn btn-primary btn-sm" id="term-connect">Połącz</button>
+      </form>
+      <div id="term-container" class="term-container"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="/static/vendor/xterm.min.js"></script>
+  <script src="/static/vendor/addon-fit.min.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -13,8 +13,13 @@
   const cfStatusText = el("cf-status-text");
   const cfUrlEl = el("cf-url");
   const btnCopyCf = el("btn-copy-cf");
+  const btnHelp = el("btn-help");
   const btnKillAll = el("btn-kill-all");
   const btnLogout = el("btn-logout");
+
+  const helpModal = el("help-modal");
+  const helpBackdrop = el("help-backdrop");
+  const helpClose = el("help-close");
 
   const kpiSlots = el("kpi-slots");
   const kpiSlotPorts = el("kpi-slot-ports");
@@ -34,7 +39,19 @@
   const fwdHostInput = el("fwd-host");
   const fwdPortInput = el("fwd-port");
   const fwdProtoSelect = el("fwd-proto");
+  const fwdUserInput = el("fwd-user");
+  const fwdPassInput = el("fwd-pass");
   const fwdTbody = el("fwd-tbody");
+
+  const termModal = el("term-modal");
+  const termBackdrop = el("term-backdrop");
+  const termTitle = el("term-title");
+  const termStatus = el("term-status");
+  const termClose = el("term-close");
+  const termCredBar = el("term-cred-bar");
+  const termUserInput = el("term-user");
+  const termPassInput = el("term-pass");
+  const termContainer = el("term-container");
 
   const toastEl = el("toast");
 
@@ -51,7 +68,15 @@
   let toastTimer = null;
   let currentCfUrl = "";
   let cachedSlots = [];
+  let cachedForwards = [];
   let selectedOs = "win"; // "win" | "unix"
+
+  let activeTerm = null;
+  let activeFit = null;
+  let activeWs = null;
+  let activeFwd = null;
+  let winrmLineBuf = "";
+  let termResizeObs = null;
 
   function showToast(msg, isError = false) {
     toastEl.textContent = msg;
@@ -210,7 +235,7 @@
       slotsList.innerHTML = `
         <div class="empty-state">
           <strong>Brak utworzonych slotów</strong>
-          Dodaj pierwszy slot powyżej, aby wygenerować klucz Ed25519 i gotowe polecenie PowerShell.
+          Dodaj pierwszy slot powyżej, aby wygenerować polecenie dostępowe.
         </div>`;
       return;
     }
@@ -300,11 +325,12 @@
   }
 
   function renderForwards(forwards) {
+    cachedForwards = forwards;
     if (forwards.length === 0) {
       fwdTbody.innerHTML = `
         <tr>
           <td colspan="7" class="muted" style="text-align:center; padding: 24px;">
-            Brak aktywnych forwardów SOCKS5. Dodaj wpis powyżej, aby udostępnić host klienta na lokalnym porcie.
+            Brak aktywnych forwardów. Dodaj wpis powyżej, aby sprawdzić połączenie i połączyć się jednym kliknięciem.
           </td>
         </tr>`;
       return;
@@ -313,18 +339,77 @@
     fwdTbody.innerHTML = forwards
       .map((f) => {
         const up = Boolean(f.running && f.slot_status !== "revoked");
+        const hasErr = Boolean(f.last_error);
+        let statusCls = "status-pill--revoked";
+        let dotCls = "dot--revoked";
+        let statusText = "STOP";
+        if (!up) {
+          statusCls = "status-pill--revoked";
+          dotCls = "dot--revoked";
+          statusText = "STOP";
+        } else if (f.probe_ok === true) {
+          statusCls = "status-pill--online";
+          dotCls = "dot--online";
+          statusText = f.probe_ms != null ? `ONLINE (${f.probe_ms} ms)` : "ONLINE";
+        } else if (f.probe_ok === false) {
+          statusCls = "status-pill--error";
+          dotCls = "dot--revoked";
+          statusText = "BRAK POŁĄCZENIA";
+        } else {
+          statusCls = "status-pill--online";
+          dotCls = "dot--online";
+          statusText = "AKTYWNY";
+        }
+
         const localAddr = `127.0.0.1:${f.local_port}`;
-        const errHtml = f.last_error
+        const bannerHtml = f.probe_banner
+          ? `<span class="fwd-banner mono">${escHtml(f.probe_banner)}</span>`
+          : "";
+        const errHtml = hasErr
           ? `<span class="fwd-err mono">${escHtml(f.last_error)}</span>`
           : "";
+        const credTag = f.username
+          ? ` · ${escHtml(f.username)}${f.has_password ? " ✓" : ""}`
+          : "";
+
+        const actionBtns = [
+          `<button type="button" class="btn btn-ghost btn-xs" data-probe-fwd="${escHtml(f.id)}" title="Sprawdź połączenie TCP/SOCKS5">Test</button>`,
+        ];
+        if (f.proto === "ssh" || f.proto === "winrm") {
+          actionBtns.push(
+            `<button type="button" class="btn btn-primary btn-xs" data-open-term="${escHtml(f.id)}">Konsola</button>`
+          );
+          if (f.proto === "winrm" && f.has_password) {
+            actionBtns.push(
+              `<button type="button" class="btn btn-ghost btn-xs" data-quick-cmd="${escHtml(f.id)}" title="Kopiuj polecenie auto-login">Kopiuj PS</button>`
+            );
+          }
+        } else if (f.proto === "http" || f.proto === "https") {
+          actionBtns.push(
+            `<a class="btn btn-primary btn-xs btn-link" href="/proxy/${escHtml(f.id)}/" target="_blank" rel="noopener">Otwórz</a>`
+          );
+        } else if (f.proto === "rdp") {
+          actionBtns.push(
+            `<a class="btn btn-primary btn-xs btn-link" href="/api/forwards/${escHtml(f.id)}/rdp">Pobierz .rdp</a>`
+          );
+          if (f.has_password) {
+            actionBtns.push(
+              `<button type="button" class="btn btn-ghost btn-xs" data-quick-cmd="${escHtml(f.id)}" title="Kopiuj polecenie cmdkey + mstsc">Kopiuj auto-login</button>`
+            );
+          }
+        }
+        actionBtns.push(
+          `<button type="button" class="btn btn-ghost btn-xs" data-del-fwd="${escHtml(f.id)}">Usuń</button>`
+        );
+
         return `
           <tr>
-            <td><span class="dot ${up ? "dot--online" : "dot--revoked"}" title="${up ? "Aktywny" : "Zatrzymany"}"></span></td>
+            <td><span class="status-pill ${statusCls}"><span class="dot ${dotCls}"></span>${escHtml(statusText)}</span></td>
             <td>
               <strong>${escHtml(f.label)}</strong>
-              <div class="muted mono" style="font-size:11px;">${escHtml(f.slot_label)} · ${escHtml(f.proto.toUpperCase())}</div>
+              <div class="muted mono" style="font-size:11px;">${escHtml(f.slot_label)} · ${escHtml(f.proto.toUpperCase())}${credTag}</div>
             </td>
-            <td class="mono">${escHtml(f.target_host)}:${f.target_port}${errHtml}</td>
+            <td class="mono">${escHtml(f.target_host)}:${f.target_port}${bannerHtml}${errHtml}</td>
             <td>
               <button type="button" class="inline-code-btn" data-copy="${localAddr}" title="Kopiuj adres lokalny">${localAddr}</button>
             </td>
@@ -334,12 +419,189 @@
             <td>
               <button type="button" class="inline-code-btn" data-copy="${escHtml(f.client_cmd)}" title="Kopiuj komendę klienta">${escHtml(f.client_cmd)}</button>
             </td>
-            <td class="col-actions">
-              <button type="button" class="btn btn-ghost btn-xs" data-del-fwd="${escHtml(f.id)}">Usuń</button>
-            </td>
+            <td class="col-actions"><div class="action-group">${actionBtns.join("")}</div></td>
           </tr>`;
       })
       .join("");
+  }
+
+  function setTermStatus(label, kind = "waiting") {
+    termStatus.textContent = label;
+    termStatus.className = `status-pill status-pill--${kind}`;
+  }
+
+  function closeTerminal() {
+    if (termResizeObs) {
+      termResizeObs.disconnect();
+      termResizeObs = null;
+    }
+    if (activeWs) {
+      try {
+        activeWs.close();
+      } catch {}
+      activeWs = null;
+    }
+    if (activeTerm) {
+      try {
+        activeTerm.dispose();
+      } catch {}
+      activeTerm = null;
+    }
+    activeFit = null;
+    activeFwd = null;
+    winrmLineBuf = "";
+    termContainer.innerHTML = "";
+    termModal.hidden = true;
+  }
+
+  function connectTerminal(fwd, username, password) {
+    if (!window.Terminal || !window.FitAddon) {
+      showToast("Brak biblioteki terminala xterm.js", true);
+      return;
+    }
+    if (activeWs) {
+      try {
+        activeWs.close();
+      } catch {}
+      activeWs = null;
+    }
+    if (activeTerm) {
+      try {
+        activeTerm.dispose();
+      } catch {}
+      activeTerm = null;
+    }
+    termContainer.innerHTML = "";
+    winrmLineBuf = "";
+
+    const term = new window.Terminal({
+      cursorBlink: true,
+      fontFamily: '"JetBrains Mono", Consolas, monospace',
+      fontSize: 13,
+      theme: {
+        background: "#050811",
+        foreground: "#F2F6FC",
+        cursor: "#00DDFB",
+        selectionBackground: "rgba(0, 221, 251, 0.28)",
+      },
+    });
+    const fitAddon = new window.FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(termContainer);
+    fitAddon.fit();
+    term.focus();
+
+    activeTerm = term;
+    activeFit = fitAddon;
+
+    const protoWs = location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${protoWs}//${location.host}/ws/terminal/${encodeURIComponent(fwd.id)}`;
+    setTermStatus("Łączenie…", "waiting");
+    const ws = new WebSocket(wsUrl);
+    activeWs = ws;
+
+    ws.addEventListener("open", () => {
+      ws.send(
+        JSON.stringify({
+          cols: term.cols || 120,
+          rows: term.rows || 32,
+          username,
+          password,
+        })
+      );
+    });
+
+    ws.addEventListener("message", (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "out" && msg.data != null) {
+          term.write(msg.data);
+        } else if (msg.type === "status") {
+          const text = String(msg.data || "");
+          const low = text.toLowerCase();
+          const kind = low.includes("połączono")
+            ? "online"
+            : low.includes("błąd")
+              ? "error"
+              : "waiting";
+          setTermStatus(text, kind);
+        }
+      } catch {
+        term.write(String(ev.data || ""));
+      }
+    });
+
+    ws.addEventListener("close", () => {
+      if (termStatus.textContent !== "Błąd") {
+        setTermStatus("Rozłączono", "revoked");
+      }
+      term.write("\r\n\x1b[90m[Połączenie zamknięte]\x1b[0m\r\n");
+    });
+
+    ws.addEventListener("error", () => {
+      setTermStatus("Błąd", "error");
+    });
+
+    term.onData((data) => {
+      if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
+      if (fwd.proto === "ssh") {
+        activeWs.send(JSON.stringify({ type: "in", data }));
+        return;
+      }
+      // WinRM simple line editor
+      for (const ch of data) {
+        if (ch === "\r" || ch === "\n") {
+          term.write("\r\n");
+          activeWs.send(JSON.stringify({ type: "line", data: winrmLineBuf }));
+          winrmLineBuf = "";
+        } else if (ch === "\x7f" || ch === "\b") {
+          if (winrmLineBuf.length > 0) {
+            winrmLineBuf = winrmLineBuf.slice(0, -1);
+            term.write("\b \b");
+          }
+        } else if (ch === "\x03") {
+          winrmLineBuf = "";
+          term.write("^C\r\n");
+        } else if (ch >= " ") {
+          winrmLineBuf += ch;
+          term.write(ch);
+        }
+      }
+    });
+
+    if (termResizeObs) termResizeObs.disconnect();
+    termResizeObs = new ResizeObserver(() => {
+      if (!activeFit || !activeTerm) return;
+      try {
+        activeFit.fit();
+        if (fwd.proto === "ssh" && activeWs && activeWs.readyState === WebSocket.OPEN) {
+          activeWs.send(
+            JSON.stringify({ type: "resize", cols: activeTerm.cols, rows: activeTerm.rows })
+          );
+        }
+      } catch {}
+    });
+    termResizeObs.observe(termContainer);
+  }
+
+  function openTerminalModal(fwd) {
+    activeFwd = fwd;
+    termTitle.textContent = `${fwd.label} (${fwd.proto.toUpperCase()} · ${fwd.target_host}:${fwd.target_port})`;
+    termModal.hidden = false;
+    termUserInput.value = fwd.username || "";
+    termPassInput.value = "";
+    if (fwd.username && fwd.has_password) {
+      termCredBar.hidden = true;
+      connectTerminal(fwd, fwd.username, "");
+    } else {
+      termCredBar.hidden = false;
+      setTermStatus("Podaj dane logowania", "waiting");
+      if (!fwd.username) {
+        termUserInput.focus();
+      } else {
+        termPassInput.focus();
+      }
+    }
   }
 
   async function refreshAll() {
@@ -497,11 +759,22 @@
           target_host: fwdHostInput.value.trim(),
           target_port: Number(fwdPortInput.value),
           proto: fwdProtoSelect.value,
+          username: fwdUserInput.value.trim(),
+          password: fwdPassInput.value,
         }),
       });
       fwdLabelInput.value = "";
       fwdHostInput.value = "";
-      showToast(`Dodano forward na 127.0.0.1:${res.forward.local_port}`);
+      fwdUserInput.value = "";
+      fwdPassInput.value = "";
+      const fwd = res.forward;
+      if (fwd.probe_ok === true) {
+        showToast(`Forward OK (${fwd.probe_ms} ms) na 127.0.0.1:${fwd.local_port}`);
+      } else if (fwd.probe_ok === false) {
+        showToast(`Dodano forward, ale brak odpowiedzi: ${fwd.last_error || "timeout"}`, true);
+      } else {
+        showToast(`Dodano forward na 127.0.0.1:${fwd.local_port}`);
+      }
       refreshAll();
     } catch (err) {
       showToast(err.message, true);
@@ -514,6 +787,41 @@
       copyText(copyBtn.dataset.copy, "Skopiowano do schowka");
       return;
     }
+    const probeBtn = e.target.closest("[data-probe-fwd]");
+    if (probeBtn) {
+      const id = probeBtn.dataset.probeFwd;
+      probeBtn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/forwards/${id}/probe`, { method: "POST" });
+        if (res.probe_ok) {
+          showToast(`Połączenie OK (${res.probe_ms} ms)`);
+        } else {
+          showToast(`Brak połączenia: ${res.last_error || "timeout"}`, true);
+        }
+        refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        probeBtn.disabled = false;
+      }
+      return;
+    }
+    const termBtn = e.target.closest("[data-open-term]");
+    if (termBtn) {
+      const fwd = cachedForwards.find((f) => f.id === termBtn.dataset.openTerm);
+      if (fwd) openTerminalModal(fwd);
+      return;
+    }
+    const quickBtn = e.target.closest("[data-quick-cmd]");
+    if (quickBtn) {
+      try {
+        const res = await apiFetch(`/api/forwards/${quickBtn.dataset.quickCmd}/quick-cmd`);
+        await copyText(res.cmd, res.note || "Skopiowano polecenie");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     const delBtn = e.target.closest("[data-del-fwd]");
     if (delBtn) {
       try {
@@ -523,6 +831,35 @@
       } catch (err) {
         showToast(err.message, true);
       }
+    }
+  });
+
+  termCredBar.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!activeFwd) return;
+    const u = termUserInput.value.trim();
+    const p = termPassInput.value;
+    if (!u) return;
+    termCredBar.hidden = true;
+    connectTerminal(activeFwd, u, p);
+  });
+
+  btnHelp.addEventListener("click", () => {
+    helpModal.hidden = false;
+  });
+
+  const closeHelp = () => {
+    helpModal.hidden = true;
+  };
+  helpClose.addEventListener("click", closeHelp);
+  helpBackdrop.addEventListener("click", closeHelp);
+
+  termClose.addEventListener("click", closeTerminal);
+  termBackdrop.addEventListener("click", closeTerminal);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!helpModal.hidden) closeHelp();
+      if (!termModal.hidden) closeTerminal();
     }
   });
 

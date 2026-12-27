@@ -26,7 +26,10 @@ RUN pip install --no-cache-dir \
         fastapi \
         "uvicorn[standard]" \
         websockets \
-        itsdangerous
+        itsdangerous \
+        paramiko \
+        pywinrm \
+        httpx
 
 RUN useradd -m -s /bin/sh relay \
     && usermod -p '*' relay \
@@ -41,6 +44,10 @@ WORKDIR /app
 COPY sshd_config /usr/local/etc/sshd_config
 COPY app.py /app/app.py
 COPY static /app/static
+RUN mkdir -p /app/static/vendor \
+    && curl -fsSL "https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js" -o /app/static/vendor/xterm.min.js \
+    && curl -fsSL "https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css" -o /app/static/vendor/xterm.css \
+    && curl -fsSL "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js" -o /app/static/vendor/addon-fit.min.js
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 
 # Normalize line endings & ensure sshd_config compatibility with installed OpenSSH version

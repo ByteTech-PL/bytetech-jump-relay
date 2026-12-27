@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import ipaddress
 import json
 import logging
@@ -15,10 +16,13 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
+import httpx
+import paramiko
+import winrm
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
@@ -104,6 +108,11 @@ class ForwardRuntime:
     bytes_in: int = 0
     bytes_out: int = 0
     last_error: Optional[str] = None
+    password: str = ""  # in-memory only; never persisted or returned by API
+    probe_ok: Optional[bool] = None
+    probe_ms: Optional[int] = None
+    probe_banner: Optional[str] = None
+    probe_checked_at: Optional[float] = None
 
 
 class RelayState:
@@ -321,6 +330,17 @@ def _is_authenticated(request: Request) -> bool:
         return False
 
 
+def _is_ws_authenticated(ws: WebSocket) -> bool:
+    cookie = ws.cookies.get(SESSION_COOKIE)
+    if not cookie:
+        return False
+    try:
+        data = SERIALIZER.loads(cookie, max_age=SESSION_MAX_AGE)
+        return data.get("auth") is True
+    except (BadSignature, SignatureExpired):
+        return False
+
+
 def _require_auth(request: Request) -> None:
     if not _is_authenticated(request):
         raise HTTPException(status_code=401, detail="Wymagane logowanie.")
@@ -346,18 +366,90 @@ def _client_ip_from_ws(ws: WebSocket) -> str:
     return "unknown"
 
 
-def _build_client_cmd(proto: str, port: int, label: str) -> str:
+def _build_client_cmd(proto: str, port: int, label: str, username: str = "") -> str:
     if proto == "ssh":
-        return f"ssh -p {port} user@127.0.0.1"
+        user = username.strip() or "user"
+        return f"ssh -p {port} {user}@127.0.0.1"
     if proto == "rdp":
         return f"mstsc /v:127.0.0.1:{port}"
     if proto == "winrm":
+        if username.strip():
+            return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential {username.strip()}"
         return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential (Get-Credential)"
     if proto == "https":
         return f"https://127.0.0.1:{port}"
     if proto == "http":
         return f"http://127.0.0.1:{port}"
     return f"127.0.0.1:{port}"
+
+
+async def _probe_forward(fid: str) -> Dict[str, Any]:
+    fwd = STATE.forwards.get(fid)
+    if not fwd:
+        return {"probe_ok": False, "probe_ms": None, "probe_banner": None, "last_error": "Nie znaleziono forwardu"}
+    rt = STATE.fwd_rt.setdefault(fid, ForwardRuntime())
+    slot = STATE.slots.get(fwd.get("slot_id", ""))
+    if not slot or slot.get("status") == "revoked":
+        rt.probe_ok = False
+        rt.probe_ms = None
+        rt.probe_banner = None
+        rt.probe_checked_at = time.time()
+        rt.last_error = "Slot nieaktywny"
+        return {
+            "probe_ok": False,
+            "probe_ms": None,
+            "probe_banner": None,
+            "last_error": rt.last_error,
+        }
+
+    socks_port = int(slot["ports"]["socks"])
+    target_host = fwd["target_host"]
+    target_port = int(fwd["target_port"])
+    t0 = time.monotonic()
+    writer: Optional[asyncio.StreamWriter] = None
+    try:
+        reader, writer = await asyncio.wait_for(
+            _socks5_connect(socks_port, target_host, target_port), timeout=4.5
+        )
+        rt.probe_ms = max(1, int((time.monotonic() - t0) * 1000))
+        rt.probe_ok = True
+        rt.last_error = None
+        banner: Optional[str] = None
+        if fwd.get("proto") == "ssh":
+            try:
+                raw = await asyncio.wait_for(reader.read(128), timeout=1.5)
+                if raw:
+                    line = raw.decode("utf-8", errors="ignore").splitlines()[0].strip()
+                    banner = line[:96] if line else None
+            except Exception:
+                banner = None
+        rt.probe_banner = banner
+        rt.probe_checked_at = time.time()
+    except (asyncio.TimeoutError, TimeoutError):
+        rt.probe_ok = False
+        rt.probe_ms = None
+        rt.probe_banner = None
+        rt.probe_checked_at = time.time()
+        rt.last_error = "Timeout — brak odpowiedzi"
+    except Exception as exc:
+        rt.probe_ok = False
+        rt.probe_ms = None
+        rt.probe_banner = None
+        rt.probe_checked_at = time.time()
+        rt.last_error = str(exc)[:180]
+    finally:
+        if writer is not None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+    return {
+        "probe_ok": rt.probe_ok,
+        "probe_ms": rt.probe_ms,
+        "probe_banner": rt.probe_banner,
+        "last_error": rt.last_error,
+    }
 
 
 def _build_ps_command(base_url: str, token: str) -> str:
@@ -712,6 +804,8 @@ class CreateForwardBody(BaseModel):
     target_host: str = Field(min_length=1, max_length=255)
     target_port: int = Field(ge=1, le=65535)
     proto: str = Field(default="tcp")
+    username: str = Field(default="", max_length=128)
+    password: str = Field(default="", max_length=256)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -903,6 +997,7 @@ async def api_list_forwards(request: Request) -> Dict[str, Any]:
         rt = STATE.fwd_rt.setdefault(fid, ForwardRuntime())
         slot = STATE.slots.get(fwd["slot_id"])
         running = rt.server is not None and rt.server.is_serving()
+        username = fwd.get("username", "")
         items.append(
             {
                 "id": fid,
@@ -914,12 +1009,17 @@ async def api_list_forwards(request: Request) -> Dict[str, Any]:
                 "target_port": fwd["target_port"],
                 "local_port": fwd["local_port"],
                 "proto": fwd["proto"],
+                "username": username,
+                "has_password": bool(rt.password),
                 "running": running,
                 "active_conns": rt.active_conns,
                 "bytes_in": rt.bytes_in,
                 "bytes_out": rt.bytes_out,
                 "last_error": rt.last_error,
-                "client_cmd": _build_client_cmd(fwd["proto"], fwd["local_port"], fwd.get("label", "")),
+                "probe_ok": rt.probe_ok,
+                "probe_ms": rt.probe_ms,
+                "probe_banner": rt.probe_banner,
+                "client_cmd": _build_client_cmd(fwd["proto"], fwd["local_port"], fwd.get("label", ""), username),
             }
         )
     return {"forwards": items}
@@ -935,6 +1035,9 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
     if proto not in VALID_PROTOS:
         raise HTTPException(status_code=400, detail=f"Nieobslugiwany protokol: {proto}")
 
+    username = body.username.strip()
+    password = body.password
+
     async with STATE.lock:
         slot = STATE.slots.get(body.slot_id)
         if not slot or slot.get("status") == "revoked":
@@ -949,10 +1052,12 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
             "target_port": int(body.target_port),
             "local_port": local_port,
             "proto": proto,
+            "username": username,
             "created_at": time.time(),
         }
+        rt = ForwardRuntime(password=password)
         STATE.forwards[fid] = fwd
-        STATE.fwd_rt[fid] = ForwardRuntime()
+        STATE.fwd_rt[fid] = rt
         try:
             await _start_forward_server(fwd)
         except Exception as exc:
@@ -961,18 +1066,114 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
             raise HTTPException(status_code=500, detail=f"Nie udalo sie uruchomic listenera: {exc}")
         STATE.save()
 
+    probe = await _probe_forward(fid)
+
     return {
         "forward": {
             **fwd,
             "slot_label": slot.get("label", body.slot_id),
+            "has_password": bool(rt.password),
             "running": True,
             "active_conns": 0,
             "bytes_in": 0,
             "bytes_out": 0,
-            "last_error": None,
-            "client_cmd": _build_client_cmd(proto, local_port, fwd["label"]),
+            "last_error": probe["last_error"],
+            "probe_ok": probe["probe_ok"],
+            "probe_ms": probe["probe_ms"],
+            "probe_banner": probe["probe_banner"],
+            "client_cmd": _build_client_cmd(proto, local_port, fwd["label"], username),
         }
     }
+
+
+@app.post("/api/forwards/{fwd_id}/probe")
+async def api_probe_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    if fwd_id not in STATE.forwards:
+        raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
+    res = await _probe_forward(fwd_id)
+    return {"ok": True, **res}
+
+
+@app.get("/api/forwards/{fwd_id}/rdp")
+async def api_download_rdp(fwd_id: str, request: Request) -> Response:
+    _require_auth(request)
+    fwd = STATE.forwards.get(fwd_id)
+    if not fwd:
+        raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
+    local_port = int(fwd["local_port"])
+    username = (fwd.get("username") or "").strip()
+    lines = [
+        f"full address:s:127.0.0.1:{local_port}",
+        "screen mode id:i:2",
+        "use multimon:i:0",
+        "administrative session:i:1",
+        "smart sizing:i:1",
+        "redirectclipboard:i:1",
+        "prompt for credentials:i:0",
+        "authentication level:i:2",
+        "enablecredsspsupport:i:1",
+    ]
+    if username:
+        lines.append(f"username:s:{username}")
+    raw_label = fwd.get("label") or f"rdp-{local_port}"
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_label).strip("_") or f"rdp-{local_port}"
+    content = "\r\n".join(lines) + "\r\n"
+    return Response(
+        content=content,
+        media_type="application/x-rdp",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.rdp"'},
+    )
+
+
+def _ps_quote(val: str) -> str:
+    return "'" + val.replace("'", "''") + "'"
+
+
+@app.get("/api/forwards/{fwd_id}/quick-cmd")
+async def api_forward_quick_cmd(fwd_id: str, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    fwd = STATE.forwards.get(fwd_id)
+    if not fwd:
+        raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
+    rt = STATE.fwd_rt.setdefault(fwd_id, ForwardRuntime())
+    proto = fwd.get("proto", "tcp")
+    port = int(fwd["local_port"])
+    username = (fwd.get("username") or "").strip()
+    password = rt.password or ""
+
+    if proto == "rdp":
+        if username and password:
+            u_ps = _ps_quote(username)
+            p_ps = _ps_quote(password)
+            cmd = f"cmdkey /generic:TERMSRV/127.0.0.1 /user:{u_ps} /pass:{p_ps}; mstsc /v:127.0.0.1:{port}"
+            note = "Zapisuje poświadczenia i uruchamia RDP (PowerShell)."
+        else:
+            cmd = f"mstsc /v:127.0.0.1:{port}"
+            note = "Uruchamia klienta RDP."
+    elif proto == "winrm":
+        if username and password:
+            u_ps = _ps_quote(username)
+            p_ps = _ps_quote(password)
+            cmd = (
+                f"$p = ConvertTo-SecureString {p_ps} -AsPlainText -Force; "
+                f"$c = New-Object System.Management.Automation.PSCredential({u_ps}, $p); "
+                f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential $c"
+            )
+            note = "Loguje automatycznie przez WinRM (PowerShell)."
+        else:
+            cmd = _build_client_cmd(proto, port, fwd.get("label", ""), username)
+            note = "Otwiera sesję WinRM (PowerShell)."
+    elif proto == "ssh":
+        cmd = _build_client_cmd(proto, port, fwd.get("label", ""), username)
+        note = "Konsola w przeglądarce loguje automatycznie zapisanym hasłem."
+    elif proto in ("http", "https"):
+        cmd = f"{proto}://127.0.0.1:{port}"
+        note = "Użyj przycisku Otwórz, aby przejść przez proxy."
+    else:
+        cmd = f"127.0.0.1:{port}"
+        note = "Lokalny port forwardera."
+    return {"cmd": cmd, "note": note}
 
 
 @app.delete("/api/forwards/{fwd_id}")
@@ -1775,3 +1976,286 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
         except Exception:
             pass
         logger.info("WS bridge closed for slot %s", slot_id)
+
+
+@app.websocket("/ws/terminal/{fwd_id}")
+async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
+    if not _is_ws_authenticated(websocket):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
+
+    fwd = STATE.forwards.get(fwd_id)
+    if not fwd:
+        await websocket.close(code=4404, reason="Forward not found")
+        return
+    rt = STATE.fwd_rt.setdefault(fwd_id, ForwardRuntime())
+    proto = fwd.get("proto", "ssh")
+    local_port = int(fwd["local_port"])
+    target_host = fwd.get("target_host", "host")
+
+    await websocket.accept()
+    try:
+        raw_init = await asyncio.wait_for(websocket.receive_text(), timeout=10)
+        init = json.loads(raw_init) if raw_init else {}
+    except Exception:
+        await websocket.close(code=4000, reason="Invalid handshake")
+        return
+
+    cols = max(20, min(300, int(init.get("cols") or 120)))
+    rows = max(10, min(120, int(init.get("rows") or 32)))
+    username = (init.get("username") or fwd.get("username") or "").strip()
+    password = init.get("password") if init.get("password") not in (None, "") else rt.password
+
+    if not username:
+        await websocket.send_text(json.dumps({"type": "out", "data": "\r\n[BŁĄD] Brak loginu.\r\n"}))
+        await websocket.close()
+        return
+
+    if proto == "ssh":
+        def _connect_ssh() -> Tuple[paramiko.SSHClient, paramiko.Channel]:
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(
+                hostname="127.0.0.1",
+                port=local_port,
+                username=username,
+                password=password,
+                look_for_keys=False,
+                allow_agent=False,
+                timeout=10,
+                banner_timeout=10,
+                auth_timeout=10,
+            )
+            chan = client.invoke_shell(term="xterm-256color", width=cols, height=rows)
+            chan.settimeout(0.05)
+            return client, chan
+
+        ssh_client: Optional[paramiko.SSHClient] = None
+        ssh_chan: Optional[paramiko.Channel] = None
+        try:
+            await websocket.send_text(
+                json.dumps({"type": "status", "data": f"Łączenie SSH z {target_host}..."})
+            )
+            ssh_client, ssh_chan = await asyncio.to_thread(_connect_ssh)
+            await websocket.send_text(json.dumps({"type": "status", "data": "Połączono"}))
+
+            stop_evt = asyncio.Event()
+
+            async def pump_ssh_to_ws() -> None:
+                assert ssh_chan is not None
+                while not stop_evt.is_set():
+                    try:
+                        if ssh_chan.recv_ready():
+                            chunk = ssh_chan.recv(4096)
+                            if not chunk:
+                                break
+                            text = chunk.decode("utf-8", errors="replace")
+                            await websocket.send_text(json.dumps({"type": "out", "data": text}))
+                            continue
+                        if ssh_chan.closed or ssh_chan.exit_status_ready():
+                            break
+                        await asyncio.sleep(0.02)
+                    except Exception:
+                        break
+                stop_evt.set()
+
+            async def pump_ws_to_ssh() -> None:
+                assert ssh_chan is not None
+                while not stop_evt.is_set():
+                    try:
+                        msg_text = await websocket.receive_text()
+                        payload = json.loads(msg_text)
+                        mtype = payload.get("type")
+                        if mtype == "in":
+                            data = payload.get("data", "")
+                            if data:
+                                await asyncio.to_thread(ssh_chan.send, data)
+                        elif mtype == "resize":
+                            nc = max(20, min(300, int(payload.get("cols") or cols)))
+                            nr = max(10, min(120, int(payload.get("rows") or rows)))
+                            await asyncio.to_thread(ssh_chan.resize_pty, nc, nr)
+                    except WebSocketDisconnect:
+                        break
+                    except Exception:
+                        break
+                stop_evt.set()
+
+            await asyncio.gather(pump_ssh_to_ws(), pump_ws_to_ssh(), return_exceptions=True)
+        except Exception as exc:
+            try:
+                await websocket.send_text(
+                    json.dumps({"type": "status", "data": "Błąd"})
+                )
+                await websocket.send_text(
+                    json.dumps({"type": "out", "data": f"\r\n[BŁĄD SSH] {exc}\r\n"})
+                )
+            except Exception:
+                pass
+        finally:
+            if ssh_chan is not None:
+                try:
+                    ssh_chan.close()
+                except Exception:
+                    pass
+            if ssh_client is not None:
+                try:
+                    ssh_client.close()
+                except Exception:
+                    pass
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+        return
+
+    if proto == "winrm":
+        endpoint = f"http://127.0.0.1:{local_port}/wsman"
+
+        def _connect_winrm() -> Tuple[winrm.Session, str, str]:
+            last_err: Optional[Exception] = None
+            for transport in ("ntlm", "basic"):
+                try:
+                    s = winrm.Session(endpoint, auth=(username, password), transport=transport)
+                    r = s.run_cmd("hostname")
+                    if r.status_code == 0 or (r.std_out and r.std_out.strip()):
+                        host_out = r.std_out.decode("utf-8", errors="replace").strip() or target_host
+                        return s, transport, host_out
+                    last_err = RuntimeError(
+                        r.std_err.decode("utf-8", errors="replace").strip() or f"exit {r.status_code}"
+                    )
+                except Exception as exc:
+                    last_err = exc
+            raise RuntimeError(str(last_err or "Nie udało się połączyć przez WinRM"))
+
+        try:
+            await websocket.send_text(
+                json.dumps({"type": "status", "data": f"Łączenie WinRM z {target_host}..."})
+            )
+            session, used_transport, host_out = await asyncio.to_thread(_connect_winrm)
+            await websocket.send_text(json.dumps({"type": "status", "data": f"Połączono ({used_transport.upper()})"}))
+            prompt = f"\r\nPS {host_out}> "
+            await websocket.send_text(
+                json.dumps(
+                    {
+                        "type": "out",
+                        "data": f"Połączono z {host_out} (WinRM / {used_transport.upper()})\r\nWpisz polecenie PowerShell i naciśnij Enter.\r\nPS {host_out}> ",
+                    }
+                )
+            )
+            while True:
+                msg_text = await websocket.receive_text()
+                payload = json.loads(msg_text)
+                if payload.get("type") != "line":
+                    continue
+                cmd = (payload.get("data") or "").strip()
+                if cmd:
+                    try:
+                        res = await asyncio.to_thread(session.run_ps, cmd)
+                        out = res.std_out.decode("utf-8", errors="replace").replace("\n", "\r\n")
+                        err = res.std_err.decode("utf-8", errors="replace").replace("\n", "\r\n")
+                        chunk = ""
+                        if out:
+                            chunk += out
+                        if err:
+                            chunk += f"\x1b[31m{err}\x1b[0m"
+                        if chunk and not chunk.endswith("\r\n"):
+                            chunk += "\r\n"
+                        if chunk:
+                            await websocket.send_text(json.dumps({"type": "out", "data": chunk}))
+                    except Exception as exc:
+                        await websocket.send_text(
+                            json.dumps({"type": "out", "data": f"\x1b[31m[BŁĄD] {exc}\x1b[0m\r\n"})
+                        )
+                await websocket.send_text(json.dumps({"type": "out", "data": f"PS {host_out}> "}))
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:
+            try:
+                await websocket.send_text(json.dumps({"type": "status", "data": "Błąd"}))
+                await websocket.send_text(
+                    json.dumps({"type": "out", "data": f"\r\n[BŁĄD WinRM] {exc}\r\n"})
+                )
+            except Exception:
+                pass
+        finally:
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+        return
+
+    await websocket.send_text(
+        json.dumps({"type": "out", "data": f"\r\n[INFO] Protokół {proto.upper()} nie obsługuje konsoli webowej.\r\n"})
+    )
+    await websocket.close()
+
+
+_HOP_HEADERS = {
+    "content-encoding",
+    "transfer-encoding",
+    "connection",
+    "content-length",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "upgrade",
+}
+
+
+async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Response:
+    _require_auth(request)
+    fwd = STATE.forwards.get(fwd_id)
+    if not fwd:
+        raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
+    rt = STATE.fwd_rt.setdefault(fwd_id, ForwardRuntime())
+    proto = fwd.get("proto", "http")
+    if proto not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="Proxy HTTP obsługuje tylko forwardy HTTP/HTTPS.")
+    local_port = int(fwd["local_port"])
+    qs = f"?{request.url.query}" if request.url.query else ""
+    url = f"{proto}://127.0.0.1:{local_port}/{path}{qs}"
+
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in ("host", "content-length", "accept-encoding", "connection")
+    }
+    username = (fwd.get("username") or "").strip()
+    if username and rt.password and "authorization" not in {k.lower() for k in headers}:
+        b64 = base64.b64encode(f"{username}:{rt.password}".encode("utf-8")).decode("ascii")
+        headers["Authorization"] = f"Basic {b64}"
+
+    body = await request.body()
+    try:
+        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=20.0) as client:
+            resp = await client.request(
+                method=request.method,
+                url=url,
+                headers=headers,
+                content=body if body else None,
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Błąd połączenia z usługą docelową: {exc}")
+
+    out_headers: Dict[str, str] = {}
+    for k, v in resp.headers.items():
+        lk = k.lower()
+        if lk in _HOP_HEADERS:
+            continue
+        if lk == "location" and v.startswith("/"):
+            v = f"/proxy/{fwd_id}{v}"
+        out_headers[k] = v
+
+    return Response(content=resp.content, status_code=resp.status_code, headers=out_headers)
+
+
+@app.api_route("/proxy/{fwd_id}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+async def api_http_proxy_root(fwd_id: str, request: Request) -> Response:
+    return await _handle_http_proxy(fwd_id, "", request)
+
+
+@app.api_route("/proxy/{fwd_id}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+async def api_http_proxy_path(fwd_id: str, path: str, request: Request) -> Response:
+    return await _handle_http_proxy(fwd_id, path, request)

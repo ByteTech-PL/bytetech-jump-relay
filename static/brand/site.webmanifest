@@ -1,0 +1,19 @@
+{
+  "name": "ByteTech Jump Relay",
+  "short_name": "Jump Relay",
+  "theme_color": "#050811",
+  "background_color": "#050811",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/static/brand/favicon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/brand/favicon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
