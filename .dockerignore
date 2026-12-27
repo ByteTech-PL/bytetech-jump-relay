@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!app.py
+!static/
+!static/**
+!entrypoint.sh
+!sshd_config

@@ -138,7 +138,38 @@
       .replace(/'/g, "&#39;");
   }
 
+  const reveal = el("reveal");
+  function showPassword(visible) {
+    loginPassword.type = visible ? "text" : "password";
+    reveal.setAttribute("aria-pressed", String(visible));
+  }
+  reveal.addEventListener("click", () => {
+    showPassword(loginPassword.type === "password");
+    loginPassword.focus();
+  });
+
+  // Polling replaces the list. Keep keyboard focus on the same row and action.
+  function rememberAction(list) {
+    const current = document.activeElement;
+    if (!list.contains(current)) return () => {};
+    const row = current.closest("[data-row]");
+    if (!row) return () => {};
+    const selector = current.matches("a") ? "a" : "button";
+    const action = Object.keys(current.dataset)[0];
+    return () => {
+      const match = Array.from(list.querySelectorAll("[data-row]"))
+        .find(item => item.dataset.row === row.dataset.row);
+      if (!match) return;
+      const next = Array.from(match.querySelectorAll(selector))
+        .find(item => action ? item.dataset[action] === current.dataset[action] : item.href === current.href);
+      next?.focus({ preventScroll: true });
+    };
+  }
+
   function showLogin() {
+    showPassword(false);
+    if (!helpModal.hidden) closeHelp();
+    if (!termModal.hidden) closeTerminal();
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
@@ -149,6 +180,7 @@
   }
 
   function showApp() {
+    showPassword(false);
     loginView.hidden = true;
     appView.hidden = false;
     refreshAll();
@@ -178,6 +210,7 @@
   }
 
   function renderStatus(st) {
+    el("kpi-poll-state").textContent = "Odświeżanie co 3 s";
     kpiSlots.textContent = `${st.slot_count} / ${st.slot_limit}`;
     kpiSlotPorts.textContent = st.slot_port_range;
     kpiOnline.textContent = String(st.slots_online);
@@ -210,6 +243,7 @@
   function syncSlotSelect(slots) {
     const prev = fwdSlotSelect.value;
     const usable = slots.filter((s) => s.status !== "revoked");
+    createFwdForm.querySelector('button[type="submit"]').disabled = usable.length === 0;
     if (usable.length === 0) {
       fwdSlotSelect.innerHTML = `<option value="">Brak aktywnych slotów</option>`;
       fwdSlotSelect.disabled = true;
@@ -228,6 +262,7 @@
   }
 
   function renderSlots(slots) {
+    const restoreFocus = rememberAction(slotsList);
     cachedSlots = slots;
     syncSlotSelect(slots);
 
@@ -280,9 +315,9 @@
           s.status === "revoked"
             ? `<div class="cmd-box"><code class="muted">Slot unieważniony (KILL) — klucz i token zostały cofnięte.</code></div>`
             : `<div class="cmd-wrap">
-                 <div class="os-tabs" role="tablist" aria-label="System operacyjny klienta">
-                   <button type="button" class="os-tab ${selectedOs === "win" ? "os-tab--active" : ""}" data-os="win">Windows (PS)</button>
-                   <button type="button" class="os-tab ${selectedOs === "unix" ? "os-tab--active" : ""}" data-os="unix">Linux / macOS</button>
+                 <div class="os-tabs" role="group" aria-label="System operacyjny klienta">
+                   <button type="button" class="os-tab ${selectedOs === "win" ? "os-tab--active" : ""}" data-os="win" aria-pressed="${selectedOs === "win"}">Windows (PS)</button>
+                   <button type="button" class="os-tab ${selectedOs === "unix" ? "os-tab--active" : ""}" data-os="unix" aria-pressed="${selectedOs === "unix"}">Linux / macOS</button>
                  </div>
                  <div class="cmd-box">
                    <code>${escHtml(activeCmd)}</code>
@@ -305,7 +340,7 @@
             : `<button type="button" class="btn btn-danger btn-sm" data-kill="${escHtml(s.id)}" data-label="${escHtml(s.label)}">KILL</button>`;
 
         return `
-          <article class="${cardCls}">
+          <article class="${cardCls}" data-row="${escHtml(s.id)}">
             <div class="slot-top">
               <div class="slot-title-group">
                 <span class="${pillCls}"><span class="${dotCls}"></span>${statusLabel[s.status] || s.status}</span>
@@ -322,15 +357,17 @@
           </article>`;
       })
       .join("");
+    restoreFocus();
   }
 
   function renderForwards(forwards) {
+    const restoreFocus = rememberAction(fwdTbody);
     cachedForwards = forwards;
     if (forwards.length === 0) {
       fwdTbody.innerHTML = `
         <tr>
           <td colspan="7" class="muted" style="text-align:center; padding: 24px;">
-            Brak aktywnych forwardów. Dodaj wpis powyżej, aby sprawdzić połączenie i połączyć się jednym kliknięciem.
+            Brak aktywnych przekierowań.
           </td>
         </tr>`;
       return;
@@ -403,7 +440,7 @@
         );
 
         return `
-          <tr>
+          <tr data-row="${escHtml(f.id)}">
             <td><span class="status-pill ${statusCls}"><span class="dot ${dotCls}"></span>${escHtml(statusText)}</span></td>
             <td>
               <strong>${escHtml(f.label)}</strong>
@@ -423,6 +460,11 @@
           </tr>`;
       })
       .join("");
+    const headers = fwdTbody.closest("table").tHead.rows[0].cells;
+    for (const row of fwdTbody.rows) {
+      Array.from(row.cells).forEach((cell, i) => { cell.dataset.title = headers[i].textContent; });
+    }
+    restoreFocus();
   }
 
   function setTermStatus(label, kind = "waiting") {
@@ -452,6 +494,9 @@
     winrmLineBuf = "";
     termContainer.innerHTML = "";
     termModal.hidden = true;
+    appView.inert = false;
+    restoreTerminalFocus();
+    restoreTerminalFocus = () => {};
   }
 
   function connectTerminal(fwd, username, password) {
@@ -584,10 +629,14 @@
     termResizeObs.observe(termContainer);
   }
 
+  let restoreTerminalFocus = () => {};
   function openTerminalModal(fwd) {
+    restoreTerminalFocus = rememberAction(fwdTbody);
     activeFwd = fwd;
     termTitle.textContent = `${fwd.label} (${fwd.proto.toUpperCase()} · ${fwd.target_host}:${fwd.target_port})`;
     termModal.hidden = false;
+    appView.inert = true;
+    termClose.focus();
     termUserInput.value = fwd.username || "";
     termPassInput.value = "";
     if (fwd.username && fwd.has_password) {
@@ -616,7 +665,7 @@
       renderForwards(fw.forwards || []);
     } catch (err) {
       if (err.message !== "Unauthorized") {
-        console.warn("Refresh error:", err.message);
+        el("kpi-poll-state").textContent = "Dane nieaktualne";
       }
     }
   }
@@ -846,10 +895,14 @@
 
   btnHelp.addEventListener("click", () => {
     helpModal.hidden = false;
+    appView.inert = true;
+    helpClose.focus();
   });
 
   const closeHelp = () => {
     helpModal.hidden = true;
+    appView.inert = false;
+    btnHelp.focus();
   };
   helpClose.addEventListener("click", closeHelp);
   helpBackdrop.addEventListener("click", closeHelp);
