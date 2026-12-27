@@ -12,14 +12,17 @@
   <link rel="stylesheet" href="/static/brand/fonts/fonts.css">
   <link rel="stylesheet" href="/static/brand/bytetech.tokens.css">
   <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?ui=net-2">
 </head>
 <body class="bt-root">
   <main id="login-view" class="login-shell" hidden>
     <div class="container login-head"><div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div><img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech"></div>
     <section class="container login-stage" aria-labelledby="login-title">
       <div class="login-content">
-        <h1 id="login-title">Jump Relay</h1>
+        <h1 class="product-title" id="login-title">
+          <img class="net-emblem" src="/static/brand/bytetech-hexshield-net.svg" width="70" height="70" alt="">
+          <img class="wordmark" src="/static/brand/jump-relay.svg" width="5381" height="920" alt="Jump Relay">
+        </h1>
         <p>Zaloguj się do panelu operatora.</p>
         <form id="login-form" class="login-form">
           <label for="login-password">Hasło operatora</label>
@@ -80,7 +83,10 @@
     <main id="main-content" class="container">
       <section class="relay-hero" aria-label="ByteTech Jump Relay">
         <div class="relay-copy">
-          <div class="product-title"><h1>Jump Relay</h1><img class="net-emblem" src="/static/brand/bytetech-hexshield-net.svg" width="70" height="70" alt="ByteTech NET"></div>
+          <h1 class="product-title">
+            <img class="net-emblem" src="/static/brand/bytetech-hexshield-net.svg" width="70" height="70" alt="">
+            <img class="wordmark" src="/static/brand/jump-relay.svg" width="5381" height="920" alt="Jump Relay">
+          </h1>
           <div class="topbar-tunnel" id="cf-pill">
             <span class="tunnel-state"><span class="dot dot--waiting" id="cf-dot"></span><span id="cf-status-text">Tunel…</span></span>
             <code id="cf-url">—</code>

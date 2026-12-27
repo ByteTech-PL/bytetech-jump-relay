@@ -506,7 +506,7 @@ body:has(.term-modal:not([hidden])) { overflow:hidden }
 }
 
 /* Relay 2.3: operator preferences, profiles and platform links */
-.login-head, .product-title, .language, .profile-tabs, .profile-actions,
+.login-head, .language, .profile-tabs, .profile-actions,
 .footer-tools, .footer-tools a, .systems { display:flex; align-items:center }
 .login-head { flex-direction:row-reverse; justify-content:space-between }
 .language, .profile-tabs { background:#060f20; border:1px solid #354760; border-radius:9px; padding:3px; gap:3px }
@@ -519,15 +519,48 @@ body:has(.term-modal:not([hidden])) { overflow:hidden }
   background:#103148; color:var(--accent);
 }
 .profiles-button { color:inherit; font-weight:inherit; padding-block:6px }
-.product-title { gap:clamp(10px,1.5vw,24px) }
-.net-emblem { width:clamp(46px,4.7vw,72px); height:auto }
 .metric, .metric strong, .field label, .data-table th { text-align:center }
 .metric span { justify-content:center }
 .panel-head { flex-direction:column; align-items:center; text-align:center }
 .panel-head .inline-form { width:min(100%,440px); justify-content:center }
 .inline-form input { width:100% }
 .field--btn button { width:100%; justify-self:stretch }
-.field--port input { padding-inline:8px }
+.product-title {
+  display:grid;
+  grid-template-columns:18% 80%;
+  column-gap:2%;
+  align-items:center;
+  width:min(100%,7.25em);
+}
+.product-title img { display:block; width:100%; height:auto }
+.fwd-form input, .fwd-form select, .inline-form input { text-align:center }
+.fwd-form input::placeholder, .inline-form input::placeholder { text-align:center }
+.fwd-form select {
+  appearance:none;
+  text-align-last:center;
+  padding-inline:26px;
+  background-image:linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:calc(100% - 17px) 52%, calc(100% - 12px) 52%;
+  background-size:5px 5px;
+  background-repeat:no-repeat;
+}
+.fwd-form option { background:#070e1b; color:var(--ink) }
+@media(forced-colors:active) {
+  .fwd-form select { appearance:auto; background-image:none; padding-inline:5px }
+}
+/* Keep the stepper clickable without shifting the digits off the label axis. */
+.field--port input { position:relative; padding-inline:5px; font-variant-numeric:tabular-nums }
+.field--port input::-webkit-inner-spin-button { position:absolute; right:3px }
+@media(max-width:700px) {
+  .relay-hero .product-title { max-width:calc(100% - 112px) }
+}
+@media(max-width:530px) {
+  .relay-hero .product-title { max-width:calc(100% - 93px) }
+}
+@media(max-width:380px) {
+  .relay-hero .product-title { max-width:calc(100% - 78px) }
+}
 .footer-tools { gap:22px; flex-wrap:wrap }
 .systems { gap:16px; border-right:1px solid #394d66; padding-right:22px }
 .footer-tools a { gap:8px; color:var(--dim); font-size:14px; font-weight:550; padding-block:8px }
@@ -570,7 +603,6 @@ body:has(.profiles[open]) { overflow:hidden }
   .footer-tools { width:100%; gap:14px; justify-content:center }
   .systems { padding-right:14px; gap:12px }
   .brand-icon { width:18px; height:18px }
-  .net-emblem { width:clamp(34px,8.5vw,46px) }
   .topbar-inner .language { position:absolute; right:3.5%; bottom:13px }
   .language button { font-size:12px; padding:6px 8px }
   .topbar-inner nav { padding-right:84px; flex-wrap:wrap; gap:15px }
