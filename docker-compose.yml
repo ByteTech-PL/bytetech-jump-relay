@@ -1,8 +1,8 @@
 services:
   relay:
-    image: szqub/reverse-ssh-relay-cf:latest
+    image: szqub/bytetech-jump-relay:latest
     build: .
-    container_name: reverse-ssh-relay-cf
+    container_name: bytetech-jump-relay
     restart: unless-stopped
     env_file:
       - path: .env

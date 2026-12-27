@@ -1,215 +1,217 @@
-# ByteTech Jump Relay (`reverse-ssh-relay-cf` v2)
+# ByteTech Jump Relay
 
-Samodzielny kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów Windows stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API, bez instalowania plików `.exe` na maszynie docelowej**.
+> Polski: [README.pl.md](README.pl.md)
 
-Wersja **v2 (`2.0.0`)** zastępuje proste statyczne sloty v1 pełnym panelem WWW chronionym logowaniem (branding **ByteTech Brand Kit v1.0 · NET**), dynamicznymi slotami z osobnymi kluczami **Ed25519**, auto-reconnectem, zdalnym **`KILL`** (cofającym token i klucz po stronie serwera) oraz wbudowanym forwarderem **SOCKS5 → lokalne porty TCP**.
+A self-contained Docker container for fast, resilient **reverse SSH tunneling** from remote Windows hosts behind NAT, nested RDP, or strict firewalls — **no Cloudflare account, no API keys, and no `.exe` downloads on the target machine**.
 
-- **Docker Hub:** `szqub/reverse-ssh-relay-cf:latest` / `szqub/reverse-ssh-relay-cf:2.0.0`
-- **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
-- **Repozytorium:** `ByteTech-PL/reverse-ssh-relay-cf`
+Version **2.0.0** replaces the static v1 slots with an authenticated Web UI (**ByteTech Brand Kit v1.0 · NET**), dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), and a built-in **SOCKS5 → local TCP port forwarder**.
+
+- **Docker Hub:** `szqub/bytetech-jump-relay:latest` / `szqub/bytetech-jump-relay:2.0.0` *(legacy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- **Web UI:** `http://127.0.0.1:8090` and ephemeral HTTPS `https://<random>.trycloudflare.com`
+- **Repository:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
 
-## 1. Jak to działa (architektura)
+## 1. How It Works (Architecture)
 
-Cały ruch idzie jako **WebSocket over TLS (`wss://`)** przez darmowy, tymczasowy Cloudflare Quick Tunnel — działa więc także w sieciach, gdzie wychodzący port TCP `22` jest zablokowany, a jedyną otwartą drogą jest HTTPS (`443`).
+All transport runs over **WebSocket over TLS (`wss://`)** through a free ephemeral Cloudflare Quick Tunnel — so it works even on networks where outbound TCP `22` is blocked and only HTTPS (`443`) is allowed.
 
 ```text
-Zdalny Windows (PowerShell 5.1 / 7+, zero .exe)
+Remote Windows Host (PowerShell 5.1 / 7+, zero .exe)
   ├─ Inline C# BtWssTcpProxy (ClientWebSocket, TLS 1.2+)
-  └─ Wbudowany ssh.exe (-N -R 0.0.0.0:<socks/rdp/winrm/ssh>)
+  └─ Built-in ssh.exe (-N -R 0.0.0.0:<socks/rdp/winrm/ssh>)
         │
-        │  wss://<losowy>.trycloudflare.com/ws/<slot_id>?token=<token>
+        │  wss://<random>.trycloudflare.com/ws/<slot_id>?token=<token>
         ▼
-Cloudflare Edge (Quick Tunnel, bez konta)
+Cloudflare Edge (Quick Tunnel, no account required)
         │
         ▼
-Kontener Docker: reverse-ssh-relay-cf
-  ├─ cloudflared (tworzy tunel -> http://127.0.0.1:8080)
+Docker Container: bytetech-jump-relay
+  ├─ cloudflared (creates tunnel -> http://127.0.0.1:8080)
   ├─ FastAPI app.py (:8080)
-  │    ├─ Panel WWW z logowaniem (podpisane cookie HttpOnly, SameSite=Lax)
-  │    ├─ Generator skryptu klienta /s/<token> + kontrola /api/slot-alive/<token>
-  │    ├─ Mostek binarny WebSocket <-> TCP 127.0.0.1:2222
-  │    ├─ Manager slotów (klucze Ed25519, dynamiczny authorized_keys, zdalny KILL)
-  │    └─ Wbudowany forwarder SOCKS5 (127.0.0.1:14032–14049)
-  └─ OpenSSH sshd (127.0.0.1:2222, użytkownik relay, ForceCommand /sbin/nologin)
+  │    ├─ Authenticated Web UI (signed HttpOnly, SameSite=Lax cookie)
+  │    ├─ Client script generator /s/<token> + liveness endpoint /api/slot-alive/<token>
+  │    ├─ Binary WebSocket <-> TCP 127.0.0.1:2222 bridge
+  │    ├─ Slot manager (Ed25519 keys, dynamic authorized_keys, remote KILL)
+  │    └─ Built-in SOCKS5 forwarder (127.0.0.1:14032–14049)
+  └─ OpenSSH sshd (127.0.0.1:2222, user relay, ForceCommand /sbin/nologin)
         │
         ▼
-Porty na Twoim hoście (wyłącznie 127.0.0.1)
-  ├─ 127.0.0.1:8090          -> Panel WWW
-  ├─ 127.0.0.1:11080         -> Alias SOCKS5 dla Slotu 1 (14000)
-  ├─ 127.0.0.1:14000–14031   -> 8 slotów × 4 porty (SOCKS5, RDP, WinRM, SSH)
-  └─ 127.0.0.1:14032–14049   -> Forwarder SOCKS5 -> wybrane IP:port za tunelem
+Local Ports on Your Host (127.0.0.1 only)
+  ├─ 127.0.0.1:8090          -> Web UI
+  ├─ 127.0.0.1:11080         -> Slot 1 SOCKS5 alias (14000)
+  ├─ 127.0.0.1:14000–14031   -> 8 slots × 4 ports (SOCKS5, RDP, WinRM, SSH)
+  └─ 127.0.0.1:14032–14049   -> Built-in SOCKS5 -> local TCP port forwarder
 ```
 
-### Co dzieje się po uruchomieniu 1-linera na Windowsie klienta
-1. Skrypt wymusza **TLS 1.2+** (omija domyślny TLS 1.0 w starszych Windows Server / PowerShell 5.1).
-2. Jeśli działa z uprawnieniami Administratora, sprawdza/uruchamia usługę **WinRM** i ustawia `LocalAccountTokenFilterPolicy = 1` (umożliwia zdalny WinRM dla kont lokalnych).
-3. Kompiluje w pamięci klasę C# 5 **`BtWssTcpProxy`** (zgodną z PowerShell 5.1 i PowerShell 7+), która wystawia lokalny socket loopback i tuneluje strumień TCP przez `ClientWebSocket` do `wss://<host>/ws/<slot_id>?token=<token>`.
-4. Zapisuje tymczasowy klucz prywatny **Ed25519** tego slotu do `%TEMP%\bt_relay_<id>.key` z restrykcyjnym ACL (`icacls`), wyłącznie dla bieżącego użytkownika.
-5. Uruchamia wbudowanego klienta `ssh.exe` z opcją `ExitOnForwardFailure=yes`, `ServerAliveInterval=10`, `ServerAliveCountMax=2` i czterema przekierowaniami wstecznymi (`SOCKS5`, `RDP`, `WinRM`, `SSH`).
-6. W pętli **auto-reconnect** po zerwaniu łącza sprawdza `GET /api/slot-alive/<token>`:
-   - `200 OK` → ponawia połączenie z backoffem (3–15 s), a serwer automatycznie zwalnia poprzednią sesję trzymającą porty slotu;
-   - `401 Unauthorized` (operator kliknął **`KILL`**) → kończy pętlę, zatrzymuje proxy i usuwa klucz tymczasowy w bloku `finally`.
+### What Happens on the Remote Windows Host
+1. Forces **TLS 1.2+** (works around older Windows Server / PowerShell 5.1 defaulting to TLS 1.0).
+2. When running elevated (Administrator), checks/starts the **WinRM** service and sets `LocalAccountTokenFilterPolicy = 1` (enables WinRM for local administrator accounts).
+3. Compiles an in-memory **C# 5** `BtWssTcpProxy` class (compatible with both Windows PowerShell 5.1 and PowerShell 7+), bridging a local loopback port to `wss://<host>/ws/<slot_id>?token=<token>` via `ClientWebSocket`.
+4. Writes the slot's ephemeral **Ed25519** private key to `%TEMP%\bt_relay_<id>.key` with a restricted ACL (`icacls`) readable only by the current user.
+5. Launches built-in `ssh.exe` with `ExitOnForwardFailure=yes`, `ServerAliveInterval=10`, `ServerAliveCountMax=2`, and four reverse forwards (`SOCKS5`, `RDP`, `WinRM`, `SSH`).
+6. In an **auto-reconnect** loop, checks `GET /api/slot-alive/<token>` before and after every disconnect:
+   - `200 OK` → retries with backoff (3–15s); the server automatically clears stale `sshd` sessions holding that slot's ports;
+   - `401 Unauthorized` (operator clicked **`KILL`**) → exits the loop, stops the proxy, and deletes the temporary key in `finally`.
 
 ---
 
-## 2. Szybki start
+## 2. Quick Start
 
-### Opcja A — `docker compose` (zalecana)
+### Option A — `docker compose` (recommended)
 ```powershell
 docker compose pull
 docker compose up -d
-docker logs reverse-ssh-relay-cf
+docker logs bytetech-jump-relay
 ```
-*(Aby zbudować lokalnie ze źródeł: `docker compose up -d --build`.)*
+*(To build locally from source: `docker compose up -d --build`.)*
 
-### Opcja B — `docker run`
+### Option B — `docker run`
 ```powershell
-docker run -d --name reverse-ssh-relay-cf `
+docker run -d --name bytetech-jump-relay `
   --restart unless-stopped `
   -e ENABLE_CLOUDFLARED=true `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/reverse-ssh-relay-cf:latest
+  szqub/bytetech-jump-relay:latest
 
-docker logs reverse-ssh-relay-cf
+docker logs bytetech-jump-relay
 ```
 
-### Konfiguracja (`.env`, opcjonalna)
-Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
+### Configuration (`.env`, optional)
+Copy `.env.example` to `.env` to override defaults:
 
-| Zmienna | Domyślnie | Opis |
+| Variable | Default | Description |
 |---|---|---|
-| `RELAY_UI_PASSWORD` | losowe (w logu przy starcie) | Hasło operatora do panelu WWW |
-| `ENABLE_CLOUDFLARED` | `true` | Automatyczny start tymczasowego tunelu `*.trycloudflare.com` |
-| `SESSION_SECRET` | losowy w `/data/.session_secret` | Sekret do podpisywania sesyjnych cookies |
+| `RELAY_UI_PASSWORD` | random (printed once on boot) | Operator password for the Web UI |
+| `ENABLE_CLOUDFLARED` | `true` | Automatically start an ephemeral `*.trycloudflare.com` tunnel |
+| `SESSION_SECRET` | random (`/data/.session_secret`) | Secret used to sign session cookies |
 
-> **Uwaga:** jeśli nie podasz `RELAY_UI_PASSWORD`, kontener przy pierwszym starcie wygeneruje losowe hasło i wypisze je raz w `docker logs reverse-ssh-relay-cf`. W trybie `cloudflared` każdy restart/odtworzenie kontenera tworzy nową losową subdomenę `*.trycloudflare.com` (propagacja DNS w Cloudflare zajmuje zwykle kilka–kilkadziesiąt sekund).
+> **Note:** If `RELAY_UI_PASSWORD` is left empty, a random password is generated at startup and logged once in `docker logs bytetech-jump-relay`. Each container recreate starts a new random `*.trycloudflare.com` hostname (DNS propagation in Cloudflare typically takes a few to ~30 seconds).
 
 ---
 
-## 3. Praca z panelem operatora
+## 3. Operator Workflow
 
-1. Otwórz **`http://127.0.0.1:8090`** (lub tymczasowy link `https://<losowy>.trycloudflare.com` z logów) i zaloguj się hasłem operatora.
-2. W sekcji **Sloty tuneli** wpisz opcjonalną etykietę (np. `Klient-DC01`) i kliknij **`+ Nowy slot`**.
-3. Skopiuj gotowy 1-liner przyciskiem **`Kopiuj PS`** i wklej go w PowerShellu na hoście docelowym (najlepiej jako Administrator):
+1. Open **`http://127.0.0.1:8090`** (or the `https://<random>.trycloudflare.com` URL from container logs) and sign in.
+2. In **Sloty tuneli**, enter an optional label (e.g. `Client-DC01`) and click **`+ Nowy slot`**.
+3. Click **`Kopiuj PS`** and paste the one-liner into PowerShell on the target Windows machine (ideally as Administrator):
    ```powershell
-   (curl.exe -sk "https://<losowy>.trycloudflare.com/s/<token>") -join "`n" | iex
+   (curl.exe -sk "https://<random>.trycloudflare.com/s/<token>") -join "`n" | iex
    ```
-   Użycie `curl.exe -sk` omija błędy domyślnego TLS 1.0 i starych certyfikatów CA spotykane przy `irm` w Windows PowerShell 5.1.
-4. Po kilku sekundach slot zmieni status na **`ONLINE`**, pokazując IP źródłowe, uptime, transfer `RX / TX` i aktywne porty lokalne (kliknięcie kopiuje `127.0.0.1:<port>`).
-5. Aby natychmiast odciąć zdalnego klienta (również jeśli zostawiłeś okno otwarte na hoście klienta), kliknij **`KILL`** przy slocie (lub **`Kill All`** w górnym pasku):
-   - unieważnia token slotu,
-   - usuwa klucz publiczny z `authorized_keys`,
-   - zamyka aktywny WebSocket i proces potomny `sshd` trzymający porty,
-   - zatrzymuje przypisane forwardy,
-   - zdalny skrypt po otrzymaniu `401` z `/api/slot-alive/<token>` sam kończy działanie i kasuje klucz tymczasowy.
+   Using `curl.exe -sk` avoids TLS 1.0 and older CA bundle errors that `Invoke-RestMethod` can hit on Windows PowerShell 5.1.
+4. Within seconds the slot turns **`ONLINE`**, displaying client IP, uptime, `RX / TX` bytes, and live local ports (click any chip to copy `127.0.0.1:<port>`).
+5. To immediately revoke access (even if a terminal was left open on the remote host), click **`KILL`** on the slot (or **`Kill All`** in the top bar):
+   - invalidates the slot token,
+   - removes its public key from `authorized_keys`,
+   - closes active WebSockets and kills any `sshd` child process holding its ports,
+   - stops attached SOCKS5 forwards,
+   - causes the remote script to receive `401` from `/api/slot-alive/<token>`, terminate cleanly, and delete its temporary key.
 
 ---
 
-## 4. Mapa portów (wszystko na `127.0.0.1`)
+## 4. Port Map (Bound to `127.0.0.1` Only)
 
-| Zakres / port | Przeznaczenie |
+| Port / Range | Purpose |
 |---|---|
-| `127.0.0.1:8090` | Panel WWW i API (`FastAPI`) |
-| `127.0.0.1:11080` | Stały alias SOCKS5 → Slot 1 (`14000`, wygodny dla gotowych profili proxy) |
+| `127.0.0.1:8090` | Web UI & REST/WS API (`FastAPI`) |
+| `127.0.0.1:11080` | Convenience SOCKS5 alias → Slot 1 (`14000`) |
 | `127.0.0.1:14000–14003` | Slot 1: `SOCKS5` (`14000`), `RDP` (`14001`), `WinRM` (`14002`), `SSH` (`14003`) |
 | `127.0.0.1:14004–14007` | Slot 2: `SOCKS5` (`14004`), `RDP` (`14005`), `WinRM` (`14006`), `SSH` (`14007`) |
-| `…` | Do 8 równoległych slotów (`14000 + i×4` dla `i = 0..7`) |
+| `…` | Up to 8 concurrent slots (`14000 + i×4` for `i = 0..7`) |
 | `127.0.0.1:14028–14031` | Slot 8: `SOCKS5` (`14028`), `RDP` (`14029`), `WinRM` (`14030`), `SSH` (`14031`) |
-| `127.0.0.1:14032–14049` | Wbudowany forwarder SOCKS5 → lokalne porty TCP (18 slotów) |
+| `127.0.0.1:14032–14049` | Built-in SOCKS5 → local TCP port forwarder (18 ports) |
 
-### Bezpośrednie połączenie z hostem w Slocie 1
+### Direct Connections to the Slot 1 Host
 - **RDP:** `mstsc /v:127.0.0.1:14001`
 - **WinRM:** `Enter-PSSession -ComputerName 127.0.0.1 -Port 14002 -Credential (Get-Credential)`
 - **SSH:** `ssh -p 14003 user@127.0.0.1`
 
 ---
 
-## 5. Dostęp do całej sieci klienta przez SOCKS5
+## 5. Reaching the Entire Remote Network via SOCKS5
 
-Port SOCKS5 Slotu 1 (`127.0.0.1:14000` oraz alias `127.0.0.1:11080`) przekazuje ruch TCP do **całej sieci osiągalnej z hosta klienta** (bez loginu i hasła, lokalnie na Twojej maszynie).
+The Slot 1 SOCKS5 port (`127.0.0.1:14000` and alias `127.0.0.1:11080`) forwards TCP traffic to **any host reachable from the remote machine** (no auth, loopback-only on your host).
 
-- **Przeglądarka (panele WWW, iDRAC/IMM, NAS, firewalle):**
-  - FoxyProxy / ZeroOmega: `SOCKS5`, host `127.0.0.1`, port `11080` (lub `14000`),
-  - albo osobny profil Edge bez ruszania głównej sesji:
+- **Browser (web consoles, BMC/IPMI/IMM, NAS, firewalls):**
+  - FoxyProxy / ZeroOmega: `SOCKS5`, host `127.0.0.1`, port `11080` (or `14000`),
+  - or launch an isolated Edge window without touching your main profile:
     ```powershell
     Start-Process msedge "--proxy-server=socks5://127.0.0.1:11080 --user-data-dir=$env:TEMP\edge-proxy"
     ```
-- **Klient SSH / terminal (np. Electerm):** w ustawieniach Proxy wpisz `socks5://127.0.0.1:11080` (lub `14000`).
-- **Test `curl.exe` (DNS rozwiązywany po stronie zdalnego hosta):**
+- **SSH clients (e.g. Electerm):** set Proxy to `socks5://127.0.0.1:11080` (or `14000`).
+- **Quick `curl.exe` test (remote DNS resolution):**
   ```powershell
   curl.exe -k --socks5-hostname 127.0.0.1:11080 https://192.168.x.y
   ```
 
-### Inne hosty w sieci klienta bez obsługi SOCKS5 (RDP / WinRM / SSH)
-Użyj wbudowanej sekcji **Forwarder SOCKS5 → lokalny port** w panelu WWW:
-1. Wybierz aktywny **Slot**, podaj **Etykietę**, **Host docelowy** (np. `192.168.10.20`), **Port** i **Protokół** (`SSH`, `RDP`, `WinRM`, `HTTPS`, `HTTP`, `TCP`).
-2. Kliknij **`+ Dodaj forward`** — panel uruchomi lokalny listener na wolnym porcie z puli `14032–14049`, zestawiając połączenia przez SOCKS5 (`ATYP 0x01` IPv4 oraz `0x03` zdalny DNS), i poda gotową komendę klienta do skopiowania.
+### Non-SOCKS5 Clients (RDP / WinRM / SSH to Other Hosts)
+Use the built-in **Forwarder SOCKS5 → lokalny port** section in the Web UI:
+1. Pick an active **Slot**, enter a **Label**, **Target Host** (e.g. `192.168.10.20`), **Port**, and **Protocol** (`SSH`, `RDP`, `WinRM`, `HTTPS`, `HTTP`, `TCP`).
+2. Click **`+ Dodaj forward`** — the container binds a local port in `14032–14049`, tunnels connections over SOCKS5 (`ATYP 0x01` IPv4 and `0x03` remote DNS), and displays a ready-to-copy client command.
 
-Alternatywnie w repozytorium pozostawiony jest samodzielny skrypt [`proxy-fwd.ps1`](proxy-fwd.ps1) (czysty PowerShell/.NET):
+A standalone PowerShell/.NET alternative is also included in [`proxy-fwd.ps1`](proxy-fwd.ps1):
 ```powershell
 .\proxy-fwd.ps1 192.168.10.20 3389 23390 -ProxyPort 11080
-# w drugim oknie: mstsc /v:127.0.0.1:23390
+# in another window: mstsc /v:127.0.0.1:23390
 ```
 
-> **ICMP (`ping`):** protokół SOCKS5 przenosi wyłącznie ruch TCP — do sprawdzania osiągalności ICMP użyj sesji WinRM bezpośrednio na hoście slotu (`127.0.0.1:14002`).
+> **ICMP (`ping`):** SOCKS5 carries TCP only. To ping internal hosts, run `ping` inside a WinRM session on the slot host (`127.0.0.1:14002`).
 
 ---
 
-## 6. Rozwiązywanie problemów
+## 6. Troubleshooting
 
-### WinRM: błąd `TrustedHosts` dla `127.0.0.1`
-Uruchom raz u siebie w PowerShellu jako Administrator:
+### WinRM: `TrustedHosts` error for `127.0.0.1`
+Run once locally in an elevated PowerShell window:
 ```powershell
 Set-Item WSMan:\localhost\Client\TrustedHosts -Value "127.0.0.1" -Concatenate -Force
 ```
-Gdy lokalny provider `WSMan:` nie odpowiada, dopisz `127.0.0.1` do wartości `trusted_hosts` w kluczu rejestru `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Client`.
+If the local `WSMan:` provider is unresponsive, add `127.0.0.1` directly to `trusted_hosts` under `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Client`.
 
-### Zdalny Windows nie ma `ssh.exe`
-Na zdalnej maszynie (jako Administrator):
+### Remote Windows is missing `ssh.exe`
+On the remote host (as Administrator):
 ```powershell
 Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 ```
 
 ---
 
-## 7. Bezpieczeństwo
+## 7. Security Model
 
-- **Brak powłoki dla konta tunelu:** użytkownik `relay` w kontenerze ma `ForceCommand /sbin/nologin`, `PermitTTY no`, `PasswordAuthentication no`, `PermitOpen none` — służy wyłącznie do przekierowań wstecznych (`AllowTcpForwarding remote`).
-- **Odblokowany rekord `/etc/shadow` (`*`):** wymagany przez OpenSSH 10.x z `UsePAM no`, aby uwierzytelnianie kluczem publicznym działało poprawnie (hasło nadal jest całkowicie wyłączone).
-- **Izolacja slotów przez `permitlisten`:** każdy slot dostaje osobną parę kluczy **Ed25519** oraz ograniczenie `no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc,permitlisten="0.0.0.0:<port>"` wyłącznie na własne 4 porty — klucz jednego slotu nie może zająć portów innego.
-- **Bindowanie wyłącznie na `127.0.0.1`:** panel i wszystkie porty tuneli wystawiane są na loopback hosta.
-- **Stabilność OpenSSH:** `PerSourcePenalties no` (zapobiega banowaniu `127.0.0.1` po skanach z internetu trafiających przez proxy), `ClientAliveInterval 10` / `ClientAliveCountMax 2`, automatyczne czyszczenie wiszących sesji `sshd` dla danego slotu przy reconnectcie i `KILL`.
-- **Ochrona panelu:** wszystkie endpointy zarządzające wymagają podpisanego cookie (`HttpOnly`, `SameSite=Lax`, flaga `Secure` przez HTTPS). Porównywanie haseł i tokenów używa `hmac.compare_digest`.
-- **Bezpieczeństwo kluczy na hoście klienta:** klucz prywatny slotu trafia wyłącznie do pliku tymczasowego z ACL dla bieżącego użytkownika i jest kasowany w `finally` po zamknięciu lub zdalnym `KILL`.
-
----
-
-## 8. API (skrót)
-
-- `GET /api/health` — status kontenera i `cloudflared_url` (publiczny)
-- `POST /api/login` / `POST /api/logout` / `GET /api/me` — sesja operatora
-- `GET /api/status` — telemetria relay, slotów i tunelu (wymaga sesji)
-- `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — zarządzanie slotami
-- `POST /api/slots/{id}/kill` / `POST /api/kill-all` — natychmiastowe unieważnienie slotu/slotów
-- `GET /api/forwards` / `POST /api/forwards` / `DELETE /api/forwards/{id}` — forwarder SOCKS5
-- `GET /s/{token}` / `GET /api/slot-alive/{token}` — skrypt klienta i kontrola ważności tokenu
-- `WS /ws/{slot_id}?token=...` — binarny mostek WebSocket ↔ `sshd` (`127.0.0.1:2222`)
+- **No shell access for the tunnel user:** `relay` is locked with `ForceCommand /sbin/nologin`, `PermitTTY no`, `PasswordAuthentication no`, and `PermitOpen none` — reverse forwarding only (`AllowTcpForwarding remote`).
+- **Unlocked `/etc/shadow` field (`*`):** required by OpenSSH 10.x with `UsePAM no` so public-key authentication works properly (password login remains disabled).
+- **Per-slot isolation with `permitlisten`:** every slot gets its own **Ed25519** keypair and `no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc,permitlisten="0.0.0.0:<port>"` scoped strictly to its 4 assigned ports.
+- **Loopback-only host exposure:** all published container ports bind exclusively to `127.0.0.1`.
+- **OpenSSH resilience:** `PerSourcePenalties no` prevents banning `127.0.0.1` after internet scanner noise hits the tunnel; `ClientAliveInterval 10` / `ClientAliveCountMax 2` and explicit stale-`sshd` cleanup prevent `port already in use` errors on reconnect.
+- **Authenticated management UI:** management endpoints require a signed cookie (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS); passwords and tokens are compared using `hmac.compare_digest`.
+- **Minimal remote footprint:** private keys are written only to a user-scoped temp file (`icacls`) and deleted in `finally` on exit or remote `KILL`.
 
 ---
 
-## 9. Wyłączenie
+## 8. API Overview
+
+- `GET /api/health` — container & `cloudflared_url` status (public)
+- `POST /api/login` / `POST /api/logout` / `GET /api/me` — operator session
+- `GET /api/status` — relay, slots, and tunnel telemetry (auth required)
+- `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — slot lifecycle
+- `POST /api/slots/{id}/kill` / `POST /api/kill-all` — instant remote revocation
+- `GET /api/forwards` / `POST /api/forwards` / `DELETE /api/forwards/{id}` — SOCKS5 port forwarder
+- `GET /s/{token}` / `GET /api/slot-alive/{token}` — client script & token liveness check
+- `WS /ws/{slot_id}?token=...` — binary WebSocket ↔ `sshd` (`127.0.0.1:2222`) bridge
+
+---
+
+## 9. Shutdown
 
 ```powershell
 docker compose down
-# lub przy docker run:
-docker rm -f reverse-ssh-relay-cf
+# or with docker run:
+docker rm -f bytetech-jump-relay
 ```
-Zatrzymanie kontenera automatycznie kończy proces `cloudflared` i zamyka tymczasowy adres w internecie.
+Stopping the container terminates `cloudflared` and immediately closes the ephemeral public URL.
 
-## Licencja
+## License
 
 [MIT](LICENSE)
