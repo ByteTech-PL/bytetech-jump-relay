@@ -132,3 +132,13 @@ html.paused .bt-divider::after, html.paused .edge-sweep, .bt-divider.outside-vie
   .bt-tool, .bt-indicator { min-width:44px; min-height:44px }
   .bt-address, .bt-control { font-size:16px }
 }
+
+/* Pair the two counters, then center the group on the same axis as its heading. */
+.bt-traffic {
+  position:relative; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; width:100%; max-width:242px; margin-inline:auto;
+  font:500 12px/1.6 var(--bt-font-code); white-space:nowrap; font-variant-numeric:tabular-nums;
+}
+.bt-traffic span { display:inline-flex; gap:5px; align-items:center; justify-content:center }
+.bt-traffic::before { content:""; position:absolute; inset:0 auto 0 50%; width:1px; background:var(--bt-border) }
+.bt-traffic b { font-weight:600; color:var(--bt-accent) }
+.bt-traffic span + span b { color:var(--bt-c6-dark-core) }

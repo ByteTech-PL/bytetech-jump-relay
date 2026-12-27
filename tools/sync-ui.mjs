@@ -17,6 +17,9 @@ const files = {
   "controls.css": controls.join("\n")+"\n@media(max-width:700px){.bt-card{padding:24px}}\n",
   "operations.css": await source("css/operations.css"),
   "edges.js": await source("css/edges.js"),
+  "frame.css": await source("css/frame.css"),
+  "frame.js": await source("css/frame.js"),
+  "bytetech-c6-full.svg": await read(path.join(kit,"01-Logo/lockups/bytetech-horizontal-primary.svg")),
   "bytetech.tokens.css": await source("tokens/bytetech.tokens.css"),
 };
 for (const [file, text] of Object.entries(files)) {

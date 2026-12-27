@@ -12,13 +12,36 @@
   <link rel="stylesheet" href="/static/brand/fonts/fonts.css">
   <link rel="stylesheet" href="/static/brand/bytetech.tokens.css">
   <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/brand/controls.css?v=2.4.0">
-  <link rel="stylesheet" href="/static/brand/operations.css?v=2.4.0">
-  <link rel="stylesheet" href="/static/app.css?v=2.4.0">
+  <link rel="stylesheet" href="/static/brand/controls.css?v=2.4.1">
+  <link rel="stylesheet" href="/static/brand/operations.css?v=2.4.1">
+  <link rel="stylesheet" href="/static/brand/frame.css?v=2.4.1">
+  <link rel="stylesheet" href="/static/app.css?v=2.4.1">
 </head>
 <body class="bt-root">
   <main id="login-view" class="login-shell" hidden>
-    <div class="container login-head"><div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div><img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech"></div>
+    <header class="bt-mast login-head">
+      <div class="container bt-mast-inner">
+        <a class="frame-brand" href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">
+          <picture>
+            <source media="(max-width:560px)" srcset="/static/brand/bytetech-c6.svg">
+            <img class="brand-logo" src="/static/brand/bytetech-c6-full.svg" width="210" height="76" alt="ByteTech">
+          </picture>
+        </a>
+
+        <div class="frame-tools">
+          <button type="button" class="frame-pause" aria-label="Wstrzymaj animacje" data-pause-effects aria-pressed="false" title="Wstrzymaj animacje">
+            <svg viewBox="0 0 44 44" aria-hidden="true">
+              <path class="socket" d="M22 2 39 12v20L22 42 5 32V12Z"/>
+              <path class="rim" d="M5 22V12L22 2l9 5M39 22v10L22 42l-9-5"/>
+              <path class="pause-icon" d="M16 15h4v14h-4zm8 0h4v14h-4z"/>
+              <path class="play-icon" d="M17 14 30 22 17 30Z"/>
+            </svg>
+          </button>
+          <div class="frame-language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div>
+
+        </div>
+      </div>
+    </header>
     <section class="container login-stage" aria-labelledby="login-title">
       <div class="login-content edge-card">
         <h1 class="product-title" id="login-title">
@@ -50,35 +73,53 @@
         <img src="/static/brand/bytetech-net-512.png" width="512" height="512" alt="">
       </div>
     </section>
-    <div class="container footer-inner">
-      <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="34" height="22"> ByteTech NET</span>
-      <div class="footer-tools">
-          <div class="systems" role="group" aria-label="Systemy operacyjne">
+    <footer class="bt-base bt-divider" data-net-bridge>
+      <div class="container bt-base-inner">
+        <div class="frame-signature">
+          <img src="/static/brand/net.svg" width="54" height="35" alt="">
+          <div><strong>ByteTech <em>NET</em></strong><small>Jump Relay 2.4.1</small></div>
+        </div>
+        <div class="frame-os" role="group" aria-label="Systemy operacyjne">
             <img class="brand-icon" src="/static/brand/windows.svg" alt="Windows" title="Windows" width="22" height="22">
             <img class="brand-icon" src="/static/brand/linux.svg" alt="Linux" title="Linux" width="22" height="22">
             <img class="brand-icon" src="/static/brand/apple.svg" alt="macOS" title="macOS" width="22" height="22">
           </div>
-          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="22" height="22"> GitHub</a>
-          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl</a>
+        <div class="frame-links">
+          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="20" height="20">GitHub</a>
+          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+
         </div>
-    </div>
+      </div>
+    </footer>
   </main>
 
   <div id="app-view" class="app-shell" hidden>
     <a class="bt-skip-link" href="#main-content">Przejdź do treści</a>
-    <header class="topbar">
-      <div class="container topbar-inner">
-        <img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech">
-        <nav aria-label="Panel operatora">
-          <a href="#sessions">Sesje</a>
-          <a href="#services">Usługi</a>
-          <button type="button" id="open-profiles" class="profiles-button" aria-haspopup="dialog">Profile</button>
+    <header class="bt-mast topbar">
+      <div class="container bt-mast-inner">
+        <a class="frame-brand" href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">
+          <picture>
+            <source media="(max-width:560px)" srcset="/static/brand/bytetech-c6.svg">
+            <img class="brand-logo" src="/static/brand/bytetech-c6-full.svg" width="210" height="76" alt="ByteTech">
+          </picture>
+        </a>
+        <nav class="frame-nav" aria-label="Panel operatora">
+          <a href="#sessions"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1"/></svg><span>Sesje</span></a>
+          <a href="#services"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h12l-3-3m3 3-3 3M22 17H10l3-3m-3 3 3 3M18 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M2 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg><span>Usługi</span></a>
+          <button type="button" id="open-profiles" aria-haspopup="dialog"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3zM3 6V4h7l2 2h7v2M9 14h6m-3-3v6"/></svg><span>Profile</span></button>
+          <button type="button" id="btn-help" aria-haspopup="dialog"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>Instrukcja</span></button>
         </nav>
-        <div class="topbar-actions">
-          <button type="button" class="motion-button" aria-label="Wstrzymaj animacje" data-pause-effects aria-pressed="false" title="Wstrzymaj animacje"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="pause-icon" d="M8 5v14M16 5v14"/><path class="play-icon" d="M7 4 20 12 7 20Z"/></svg></button>
-          <div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div>
-          <button type="button" class="btn btn-ghost" id="btn-help"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Instrukcja</button>
-          <button type="button" class="btn btn-ghost" id="btn-logout"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></svg>Wyloguj</button>
+        <div class="frame-tools">
+          <button type="button" class="frame-pause" aria-label="Wstrzymaj animacje" data-pause-effects aria-pressed="false" title="Wstrzymaj animacje">
+            <svg viewBox="0 0 44 44" aria-hidden="true">
+              <path class="socket" d="M22 2 39 12v20L22 42 5 32V12Z"/>
+              <path class="rim" d="M5 22V12L22 2l9 5M39 22v10L22 42l-9-5"/>
+              <path class="pause-icon" d="M16 15h4v14h-4zm8 0h4v14h-4z"/>
+              <path class="play-icon" d="M17 14 30 22 17 30Z"/>
+            </svg>
+          </button>
+          <div class="frame-language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div>
+          <button type="button" class="frame-exit" id="btn-logout" aria-label="Wyloguj" title="Wyloguj"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></svg><span>Wyloguj</span></button>
         </div>
       </div>
     </header>
@@ -177,14 +218,16 @@
           <table class="data-table" aria-labelledby="fwd-title">
             <thead>
               <tr>
-                <th scope="col">Etykieta / Slot</th>
-                <th scope="col">Lokalny adres</th>
-                <th scope="col">Zdalny adres</th>
-                <th scope="col">Usługa</th>
-                <th scope="col">Połączenia</th>
-                <th scope="col">Ruch</th>
-                <th scope="col">Akcje</th>
-                <th scope="col">Stan</th>
+                <th scope="col" data-col="label">Etykieta</th>
+                <th scope="col" data-col="slot">Slot</th>
+                <th scope="col" data-col="user">Login</th>
+                <th scope="col" data-col="local">Lokalny adres</th>
+                <th scope="col" data-col="remote">Zdalny adres</th>
+                <th scope="col" data-col="service">Usługa</th>
+                <th scope="col" data-col="connections">Połączenia</th>
+                <th scope="col" data-col="traffic">Ruch</th>
+                <th scope="col" data-col="actions">Akcje</th>
+                <th scope="col" data-col="status">Stan</th>
               </tr>
             </thead>
             <tbody id="fwd-tbody"></tbody>
@@ -193,17 +236,21 @@
       </section>
     </main>
 
-    <footer class="footer bt-divider">
-      <div class="container footer-inner">
-        <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="32" height="20"> ByteTech NET · Jump Relay 2.4.0</span>
-        <div class="footer-tools">
-          <div class="systems" role="group" aria-label="Systemy operacyjne">
+    <footer class="bt-base bt-divider" data-net-bridge>
+      <div class="container bt-base-inner">
+        <div class="frame-signature">
+          <img src="/static/brand/net.svg" width="54" height="35" alt="">
+          <div><strong>ByteTech <em>NET</em></strong><small>Jump Relay 2.4.1</small></div>
+        </div>
+        <div class="frame-os" role="group" aria-label="Systemy operacyjne">
             <img class="brand-icon" src="/static/brand/windows.svg" alt="Windows" title="Windows" width="22" height="22">
             <img class="brand-icon" src="/static/brand/linux.svg" alt="Linux" title="Linux" width="22" height="22">
             <img class="brand-icon" src="/static/brand/apple.svg" alt="macOS" title="macOS" width="22" height="22">
           </div>
-          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="22" height="22"> GitHub</a>
-          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl</a>
+        <div class="frame-links">
+          <a href="https://github.com/ByteTech-PL/bytetech-jump-relay" target="_blank" rel="noopener noreferrer"><img class="brand-icon" src="/static/brand/github.svg" alt="" width="20" height="20">GitHub</a>
+          <a href="https://bytetech.com.pl/" target="_blank" rel="noopener noreferrer">bytetech.com.pl<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+          <a class="frame-top" href="#app-view" aria-label="Wróć na górę" title="Wróć na górę"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 14l7-7 7 7m-7-7v13"/></svg></a>
         </div>
       </div>
     </footer>
@@ -396,10 +443,11 @@
 
   <script src="/static/vendor/xterm.min.js"></script>
   <script src="/static/vendor/addon-fit.min.js"></script>
-  <script src="/static/brand/edges.js?v=2.4.0"></script>
-  <script src="/static/language.js?v=2.4.0"></script>
-  <script src="/static/profiles.js?v=2.4.0"></script>
-  <script src="/static/forwards.js?v=2.4.0"></script>
-  <script src="/static/app.js?v=2.4.0"></script>
+  <script src="/static/brand/frame.js?v=2.4.1"></script>
+  <script src="/static/brand/edges.js?v=2.4.1"></script>
+  <script src="/static/language.js?v=2.4.1"></script>
+  <script src="/static/profiles.js?v=2.4.1"></script>
+  <script src="/static/forwards.js?v=2.4.1"></script>
+  <script src="/static/app.js?v=2.4.1"></script>
 </body>
 </html>

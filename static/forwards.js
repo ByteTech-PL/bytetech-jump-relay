@@ -41,12 +41,18 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
   }
   for (const type of ["pointerout", "focusout"]) {
     tbody.addEventListener(type, ev => {
-      if (!anchor?.contains(ev.relatedTarget)) hideHint();
+      if (anchor?.contains(ev.target) && !anchor.contains(ev.relatedTarget)) hideHint();
     });
   }
   document.addEventListener("keydown", e => { if (e.key === "Escape") hideHint(); });
   window.addEventListener("resize", hideHint);
-  window.addEventListener("scroll", hideHint, true);
+  window.addEventListener("scroll", () => {
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= innerHeight) return hideHint();
+    if (anchor.matches(":hover, :focus")) showHint(anchor);
+    else hideHint();
+  }, true);
 
   const stamp = seconds => seconds
     ? new Date(seconds * 1000).toLocaleString(t("pl-PL", "en-GB")) : "";
@@ -112,33 +118,69 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       ${hints(t("Kopiuj ", "Copy ") + addr)}><span>${escHtml(name)}</span><span>:${Number(port)}</span></button>`;
   }
 
+  function identity(value, label) {
+    const name = value || "—";
+    const tag = label ? "strong" : "span";
+    return `<${tag} class="${label ? "entry-name" : "entry-meta"}">${escHtml(name)}</${tag}>`;
+  }
+
+  // bytes_in flows into Relay from the local client. Display both directions
+  // from that client's perspective, not the listener's perspective.
+  function traffic(f) {
+    const size = value => {
+      const n = Number(value || 0);
+      if (n < 1024 ** 3) return formatBytes(n);
+      const power = Math.min(5, Math.floor(Math.log(n) / Math.log(1024)));
+      return (n / (1024 ** power)).toFixed(1) + " " + ["GB", "TB", "PB"][power - 3];
+    };
+    const download = size(f.bytes_out);
+    const upload = size(f.bytes_in);
+    const description = t("Pobieranie", "Download") + " " + download + " · " +
+      t("Wysyłanie", "Upload") + " " + upload;
+    return `<div class="bt-traffic" role="group" ${hints(description)}>
+      <span><b>↓RX</b>${download}</span><span><b>↑TX</b>${upload}</span>
+    </div>`;
+  }
+
   function cells(f) {
     const list = f.service_list;
     const options = list.services.map((s,i) =>
       `<option value="${i}" ${i === list.active ? "selected" : ""}>${escHtml(s.name)}</option>`
     ).join("");
-    const description = [f.slot_label, f.username].filter(Boolean).join(" · ") + (f.has_password ? " ✓" : "");
     return [
-      `<strong>${escHtml(f.label)}</strong><small>${escHtml(description)}</small>`,
+      identity(f.label, true), identity(f.slot_label),
+      identity((f.username || "—") + (f.has_password ? " ✓" : "")),
       endpoint("127.0.0.1",f.local_port),
       endpoint(f.target_host,f.target_port),
       `<select class="bt-control service-choice" data-service="${escHtml(f.id)}"
         aria-label="${escHtml(t("Usługa", "Service") + " · " + f.label)}"
         ${f.slot_status === "revoked" ? "disabled" : ""}>${options}</select>`,
       String(Number(f.active_conns)),
-      `<span class="traffic" aria-label="${t("Odebrano","Received")}">↓ ${formatBytes(f.bytes_in)}</span>
-       <span class="traffic" aria-label="${t("Wysłano","Sent")}">↑ ${formatBytes(f.bytes_out)}</span>`,
+      traffic(f),
       `<div class="bt-tools">${tools(f)}</div>`, indicator(f),
     ];
   }
 
   // Patch individual cells. Polling must not close an open selector or steal focus.
   const markup = new WeakMap();
+  const identityObserver = new ResizeObserver(entries => {
+    for (const {target} of entries) {
+      if (target.scrollWidth > target.clientWidth) {
+        target.dataset.hint = target.textContent;
+        target.tabIndex = 0;
+      } else {
+        delete target.dataset.hint;
+        target.removeAttribute("tabindex");
+      }
+    }
+  });
+
   function render(forwards) {
     const restore = rememberAction(tbody);
     const headers = tbody.closest("table").tHead.rows[0].cells;
     const old = new Map(Array.from(tbody.rows, row => [row.dataset.row,row]));
     if (!forwards.length) {
+      identityObserver.disconnect();
       tbody.innerHTML = `<tr><td colspan="${headers.length}" class="muted">${t("Brak aktywnych przekierowań.", "No active forwards.")}</td></tr>`;
       hideHint();
       return;
@@ -151,14 +193,22 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       cells(f).forEach((value,k) => {
         const cell = row.cells[k] || row.insertCell();
         cell.dataset.title = headers[k].textContent;
+        cell.dataset.col = headers[k].dataset.col;
         if (markup.get(cell) !== value) {
           if (cell.contains(anchor)) hideHint();
+          const previous = cell.querySelector(".entry-name, .entry-meta");
+          if (previous) identityObserver.unobserve(previous);
           cell.innerHTML = value;
+          const identity = cell.querySelector(".entry-name, .entry-meta");
+          if (identity) identityObserver.observe(identity);
           markup.set(cell,value);
         }
       });
     }
-    old.forEach(row=>row.remove());
+    old.forEach(row=>{
+      row.querySelectorAll(".entry-name,.entry-meta").forEach(el => identityObserver.unobserve(el));
+      row.remove();
+    });
     if (anchor && !anchor.isConnected) hideHint();
     restore();
   }

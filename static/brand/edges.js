@@ -94,14 +94,14 @@
     visible.observe(card);
   }
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
-  const toggle=document.querySelector('[data-pause-effects]');
+  const toggles=document.querySelectorAll('[data-pause-effects]');
   const page=document.documentElement;
   let manual=false;
   try { manual=localStorage.getItem('bt.motion')==='off'; } catch {}
   const cards=[...document.querySelectorAll('.edge-card')];
   function update(){
     page.classList.toggle('paused',manual||reduce.matches||document.hidden);
-    if(toggle){
+    for(const toggle of toggles){
       toggle.setAttribute('aria-pressed',String(manual||reduce.matches));
       toggle.disabled=reduce.matches;
     }
@@ -115,7 +115,7 @@
       }
     }
   }
-  if(toggle)toggle.addEventListener('click',()=>{
+  for(const toggle of toggles)toggle.addEventListener('click',()=>{
     manual=!manual;
     try { localStorage.setItem('bt.motion',manual?'off':'on'); } catch {}
     update();
