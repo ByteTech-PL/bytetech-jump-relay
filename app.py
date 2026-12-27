@@ -1293,7 +1293,7 @@ class ForwardPatch(profiles.Checked):
     password: Optional[str] = Field(default=None, max_length=256, repr=False)
     clear_password: bool = False
     service_list: Optional[profiles.ServiceList] = None
-    active: Optional[int] = Field(default=None, ge=0, le=7)
+    active: Optional[int] = Field(default=None, ge=0, lt=profiles.MAX_SERVICES)
 
 
 @app.patch("/api/forwards/{fwd_id}")
@@ -2495,8 +2495,10 @@ async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Respon
     headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "accept-encoding", "connection")
+        if k.lower() not in ("host", "content-length", "accept-encoding", "connection", "cookie")
     }
+    # Keep the management session on the relay, never on a forwarded host.
+    cookies = {k: v for k, v in request.cookies.items() if k != SESSION_COOKIE}
     username = (fwd.get("username") or "").strip()
     if username and rt.password and "authorization" not in {k.lower() for k in headers}:
         b64 = base64.b64encode(f"{username}:{rt.password}".encode("utf-8")).decode("ascii")
@@ -2504,7 +2506,8 @@ async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Respon
 
     body = await request.body()
     try:
-        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=20.0) as client:
+        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=20.0,
+                                     cookies=cookies) as client:
             resp = await client.request(
                 method=request.method,
                 url=url,
@@ -2517,7 +2520,7 @@ async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Respon
     out_headers: Dict[str, str] = {}
     for k, v in resp.headers.items():
         lk = k.lower()
-        if lk in _HOP_HEADERS:
+        if lk in _HOP_HEADERS or lk == "content-encoding":  # httpx already decoded resp.content
             continue
         if lk == "location" and v.startswith("/"):
             v = f"/proxy/{fwd_id}{v}"

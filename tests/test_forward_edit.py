@@ -1,5 +1,6 @@
 """State and profile regressions. No listeners, external hosts or real credentials."""
 import asyncio
+import gzip
 import json
 import os
 import secrets
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi import HTTPException
 from starlette.requests import Request
 from pydantic import ValidationError
@@ -59,10 +61,10 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_service_switch_and_profile(self):
         services = profiles.services_for(self.fwd).model_dump()
-        self.assertEqual([s["port"] for s in services["services"]], [3389, 5985, 2222])
+        self.assertEqual([s["port"] for s in services["services"]], [3389, 5985, 2222, 80, 443])
         services["services"][1]["port"] = 5986
         services["services"].append({"name": "Custom", "proto": "tcp", "port": 65432})
-        services["active"] = 3
+        services["active"] = 5
         self.runtime.record("test", error="failed")
         await self.update(revision=0, service_list=services)
         self.assertEqual((self.fwd["proto"], self.fwd["target_port"]), ("tcp", 65432))
@@ -86,6 +88,51 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):
             await self.update(revision=0, active=1)
         self.assertEqual(old, self.fwd)
+
+    async def test_legacy_web_presets_keep_ports_and_selection(self):
+        old = profiles.services_for(self.fwd).model_dump()["services"][:3]
+        old.extend([dict(name="https", proto="https", port=8443),
+                    dict(name="HTTP", proto="tcp", port=9000),
+                    dict(name="HTTP (1)", proto="tcp", port=9001)])
+        self.fwd.update(service_list=dict(services=old, active=4), proto="tcp", target_port=9000)
+        snapshot = self.app._profile_snapshot()
+        services = snapshot.forwards[0].service_list
+        self.assertEqual(services.services[services.active].name, "HTTP (2)")
+        self.assertEqual([s.port for s in services.services], [3389, 5985, 2222, 80, 8443, 9000, 9001])
+        self.assertEqual(self.app._restore_mode(snapshot), "unlock")
+        for revision, index, proto, port in [(0, 3, "http", 80), (1, 4, "https", 8443)]:
+            await self.update(revision=revision, active=index)
+            self.assertEqual((self.fwd["proto"], self.fwd["target_port"]), (proto, port))
+            self.assertEqual(self.fwd["local_port"], 14032)
+
+    async def test_five_custom_services_still_fit_old_and_new_profiles(self):
+        items = profiles.services_for(self.fwd).model_dump()["services"]
+        custom = [dict(name=f"Web {i}", proto="https", port=8440+i) for i in range(5)]
+        await self.update(revision=0, service_list=dict(services=items[:3]+custom, active=7))
+        self.assertEqual(self.fwd["service_list"]["active"], 9)
+        self.assertEqual(self.fwd["target_port"], 8444)
+        await self.update(revision=1, active=0)
+        await self.update(revision=2, active=9)
+        self.assertEqual(self.fwd["target_port"], 8444)
+        with self.assertRaises(ValidationError):
+            profiles.ServiceList(services=items[:3]+custom+[dict(name="extra", proto="tcp", port=1)], active=0)
+
+    async def test_proxy_web_link(self):
+        await self.update(revision=0, active=4)
+        req = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"x=1",
+                       "headers": [(b"cookie", b"bt_relay_session=private; site=ok")]},
+                      AsyncMock(return_value={"type": "http.request", "body": b""}))
+
+        def website(request):
+            self.assertEqual(str(request.url), "https://127.0.0.1:14032/?x=1")
+            self.assertEqual(request.headers["cookie"], "site=ok")
+            return httpx.Response(200, content=gzip.compress(b"hello"), headers={"content-encoding": "gzip"})
+
+        client = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(website), **kw)):
+            response = await self.app.api_http_proxy_path(self.fid, "", req)
+        self.assertEqual(response.body, b"hello")
+        self.assertNotIn("content-encoding", response.headers)
 
     async def test_switch_while_initial_measurement_pending(self):
         app = self.app

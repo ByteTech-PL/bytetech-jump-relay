@@ -26,7 +26,9 @@ class Slot(Checked):
 
 
 ProtocolName = Literal["ssh", "rdp", "winrm", "http", "https", "tcp"]
-DEFAULTS = (("RDP", "rdp", 3389), ("WinRM", "winrm", 5985), ("SSH", "ssh", 22))
+DEFAULTS = (("RDP", "rdp", 3389), ("WinRM", "winrm", 5985), ("SSH", "ssh", 22),
+            ("HTTP", "http", 80), ("HTTPS", "https", 443))
+MAX_SERVICES = len(DEFAULTS) + 5
 
 
 class Service(Checked):
@@ -36,16 +38,39 @@ class Service(Checked):
 
 
 class ServiceList(Checked):
-    services: list[Service] = Field(min_length=3, max_length=8)
-    active: int = Field(ge=0, le=7)
+    services: list[Service] = Field(min_length=3, max_length=MAX_SERVICES)
+    active: int = Field(ge=0, lt=MAX_SERVICES)
 
     @model_validator(mode="after")
     def check_services(self):
         names = {s.name.strip().casefold() for s in self.services}
         if (len(names) != len(self.services) or "" in names or self.active >= len(self.services)
                 or any((s.name, s.proto) != default[:2]
-                       for s, default in zip(self.services, DEFAULTS))):
+                       for s, default in zip(self.services, DEFAULTS[:3]))):
             raise ValueError("Invalid service list")
+        # BTJR1 originally reserved just the first three slots. Keep the
+        # selected object through migration, even for reordered web presets.
+        selected = self.services[self.active]
+        custom = self.services[3:]
+        ordered = self.services[:3]
+        for name, proto, port in DEFAULTS[3:]:
+            existing = next((s for s in custom if s.name.strip().casefold() == proto), None)
+            if existing and existing.proto == proto:
+                custom.remove(existing)
+                existing.name = name
+                ordered.append(existing)
+            else:
+                if existing:
+                    # Preserve a legacy non-web service that used a reserved name.
+                    suffix = 1
+                    while f"{proto} ({suffix})" in names:
+                        suffix += 1
+                    existing.name = f"{name} ({suffix})"
+                ordered.append(Service(name=name, proto=proto, port=port))
+        if len(custom) > 5:
+            raise ValueError("Too many custom services")
+        self.services = ordered + custom
+        self.active = self.services.index(selected)
         return self
 
 

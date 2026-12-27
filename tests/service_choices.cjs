@@ -1,0 +1,79 @@
+// Run with playwright-core against an empty, disposable relay with cloudflared disabled.
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+
+async function check(browser) {
+  const url = new URL(process.env.TEST_RELAY_URL);
+  assert.equal(url.hostname, "127.0.0.1");
+  const page = await browser.newPage({baseURL: url.origin, locale: "pl-PL"});
+  page.setDefaultTimeout(6000);
+  const api = async (path, data) => {
+    const response = await page.request.fetch("/api/" + path, {method: data ? "POST" : "GET", data});
+    assert.ok(response.ok(), path + " " + response.status());
+    return response.json();
+  };
+  await api("login", {password: process.env.RELAY_UI_PASSWORD});
+  const status = await api("status");
+  assert.ok(!status.cloudflared_enabled && !status.slot_count && !status.forward_count);
+  const {slot} = await api("slots", {label: "Test"});
+  const add = label => api("forwards", {slot_id: slot.id, label, target_host: label + ".invalid",
+    proto: "rdp", target_port: 3389, username: label});
+  await add("source");
+  const {forward} = await add("second");
+  await page.goto("/");
+  const rows = page.locator("tr[data-row]");
+  const target = rows.nth(1);
+  const select = target.locator("[data-service]");
+  await select.waitFor();
+  assert.deepEqual(await select.locator("option").allTextContents(), ["RDP","WinRM","SSH","HTTP","HTTPS"]);
+  await rows.first().locator("[data-edit-fwd]").click();
+  await page.click("#add-service");
+  const custom = page.locator(".service-row").last();
+  const name = 'Panel "A" & B';
+  await custom.locator(".name").fill(name);
+  await custom.locator(".protocol").selectOption("https");
+  await custom.locator(".port").fill("8443");
+  await page.click('#edit-form [type="submit"]');
+  const option = select.locator("optgroup option");
+  assert.equal(await option.textContent(), name + " · HTTPS 8443");
+  await select.selectOption(await option.getAttribute("value"));
+  const link = target.locator(".web-link");
+  assert.equal(await link.getAttribute("href"), "/proxy/" + forward.id + "/");
+  assert.equal(await link.getAttribute("target"), "_blank");
+  const copy = (await api("forwards")).forwards[1];
+  assert.deepEqual([copy.target_port, copy.proto, copy.username, copy.target_host, copy.local_port],
+    [8443, "https", "second", "second.invalid", forward.local_port]);
+  await add("third");
+  await page.reload();
+  await rows.nth(2).locator("optgroup option").first().waitFor({state:"attached"});
+  assert.equal(await rows.nth(2).locator("optgroup option").count(), 1);
+  assert.equal(await select.locator("option:checked").textContent(), name);
+  for (const [label, port] of [["HTTP", 80], ["HTTPS", 443], ["SSH", 22]]) {
+    const saved = page.waitForResponse(r => r.request().method() === "PATCH");
+    await select.selectOption({label});
+    assert.ok((await saved).ok());
+    assert.equal((await api("forwards")).forwards[1].target_port, port);
+    await link.waitFor({state: port === 22 ? "detached" : "visible"});
+    if (port === 80 && process.env.TEST_RELAY_WEBSITE) {
+      const tab = page.context().waitForEvent("page");
+      await link.click();
+      const site = await tab;
+      assert.equal(await site.locator("body").innerText(), process.env.TEST_RELAY_WEBSITE);
+      await site.close();
+    }
+  }
+  for (const lang of ["en", "pl"]) {
+    await page.locator(`[data-language="${lang}"]:visible`).first().click();
+    for (const width of [320,390,768,1260,1440,1920]) {
+      await page.setViewportSize({width, height:900});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), lang + width);
+      assert.ok(await rows.first().locator(".web-link").isVisible());
+    }
+  }
+  console.log("Shared services, new hosts, web links, reload and PL/EN layouts OK");
+}
+
+(async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH, headless:true});
+  try { await check(browser); } finally { await browser.close(); }
+})().catch(error => { console.error(error.message); process.exitCode = 1; });
