@@ -115,6 +115,26 @@ class ForwardRuntime:
     probe_ms: Optional[int] = None
     probe_banner: Optional[str] = None
     probe_checked_at: Optional[float] = None
+    last_failure: Optional[str] = None
+    last_failure_at: Optional[float] = None
+    last_source: Optional[str] = None
+
+    def record(self, source: str, *, ms: Optional[int] = None, error: str = "") -> None:
+        """One coherent last observation for both manual tests and real connections."""
+        self.probe_checked_at = time.time()
+        self.last_source = source
+        self.probe_ok = ms is not None
+        self.probe_ms = ms
+        self.last_error = None if self.probe_ok else (error or "Connection failed")[:180]
+        self.probe_banner = None
+        if self.last_error:
+            self.last_failure = self.last_error
+            self.last_failure_at = self.probe_checked_at
+
+    def reset_observation(self) -> None:
+        self.probe_ok = self.probe_ms = self.probe_checked_at = None
+        self.last_error = self.last_failure = self.last_failure_at = None
+        self.last_source = self.probe_banner = None
 
 
 class RelayState:
@@ -392,11 +412,7 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
     rt = STATE.fwd_rt.setdefault(fid, ForwardRuntime())
     slot = STATE.slots.get(fwd.get("slot_id", ""))
     if not slot or slot.get("status") == "revoked":
-        rt.probe_ok = False
-        rt.probe_ms = None
-        rt.probe_banner = None
-        rt.probe_checked_at = time.time()
-        rt.last_error = "Slot nieaktywny"
+        rt.record("test", error="Slot nieaktywny")
         return {
             "probe_ok": False,
             "probe_ms": None,
@@ -407,15 +423,17 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
     socks_port = int(slot["ports"]["socks"])
     target_host = fwd["target_host"]
     target_port = int(fwd["target_port"])
+    revision = fwd.get("revision", 0)
     t0 = time.monotonic()
     writer: Optional[asyncio.StreamWriter] = None
     try:
         reader, writer = await asyncio.wait_for(
             _socks5_connect(socks_port, target_host, target_port), timeout=4.5
         )
-        rt.probe_ms = max(1, int((time.monotonic() - t0) * 1000))
-        rt.probe_ok = True
-        rt.last_error = None
+        if revision != fwd.get("revision", 0):
+            raise HTTPException(409, "edit_stale")
+        rt.record("test", ms=max(1, int((time.monotonic() - t0) * 1000)))
+        observed = rt.probe_checked_at
         banner: Optional[str] = None
         if fwd.get("proto") == "ssh":
             try:
@@ -425,20 +443,15 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
                     banner = line[:96] if line else None
             except Exception:
                 banner = None
-        rt.probe_banner = banner
-        rt.probe_checked_at = time.time()
-    except (asyncio.TimeoutError, TimeoutError):
-        rt.probe_ok = False
-        rt.probe_ms = None
-        rt.probe_banner = None
-        rt.probe_checked_at = time.time()
-        rt.last_error = "Timeout — brak odpowiedzi"
+        if observed == rt.probe_checked_at:
+            rt.probe_banner = banner
+    except HTTPException:
+        raise
     except Exception as exc:
-        rt.probe_ok = False
-        rt.probe_ms = None
-        rt.probe_banner = None
-        rt.probe_checked_at = time.time()
-        rt.last_error = str(exc)[:180]
+        if revision != fwd.get("revision", 0):
+            raise HTTPException(409, "edit_stale") from None
+        error = "Timeout — brak odpowiedzi" if isinstance(exc, TimeoutError) else str(exc)
+        rt.record("test", error=error)
     finally:
         if writer is not None:
             writer.close()
@@ -584,7 +597,10 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
     async def handle_client(
         c_reader: asyncio.StreamReader, c_writer: asyncio.StreamWriter
     ) -> None:
-        slot = STATE.slots.get(slot_id)
+        # Resolve the current route at accept time, without rebinding the local port.
+        slot = STATE.slots.get(fwd["slot_id"])
+        target_host = fwd["target_host"]
+        target_port = fwd["target_port"]
         if not slot or slot.get("status") == "revoked":
             c_writer.close()
             return
@@ -592,8 +608,9 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
         rt.active_conns += 1
         u_writer: Optional[asyncio.StreamWriter] = None
         try:
+            started = time.monotonic()
             u_reader, u_writer = await _socks5_connect(socks_port, target_host, target_port)
-            rt.last_error = None
+            rt.record("connection", ms=max(1, int((time.monotonic() - started) * 1000)))
 
             async def pump(
                 src: asyncio.StreamReader, dst: asyncio.StreamWriter, is_in: bool
@@ -617,7 +634,7 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
             t2 = asyncio.create_task(pump(u_reader, c_writer, False))
             await asyncio.gather(t1, t2, return_exceptions=True)
         except Exception as exc:
-            rt.last_error = str(exc)
+            rt.record("connection", error=str(exc))
             logger.debug("Forward %s (%s:%s) error: %s", fid, target_host, target_port, exc)
         finally:
             rt.active_conns = max(0, rt.active_conns - 1)
@@ -953,7 +970,7 @@ def _profile_snapshot() -> profiles.Profile:
                 id=f.get("profile_ref", f["id"]), slot_id=refs[f["slot_id"]], label=f["label"],
                 target_host=f["target_host"], target_port=f["target_port"],
                 proto=f["proto"], username=f.get("username", ""),
-                password=STATE.fwd_rt[f["id"]].password,
+                password=STATE.fwd_rt[f["id"]].password, service_list=f.get("service_list"),
             )
             for f in sorted(STATE.forwards.values(), key=lambda f: f["local_port"])
             if f["slot_id"] in active
@@ -1074,7 +1091,10 @@ async def profile_operation(operation: str, request: Request) -> JSONResponse:
                 raise HTTPException(400, "profile_separate")
             async with STATE.lock:
                 profile = _profile_snapshot()
-            archive = await asyncio.to_thread(profiles.seal, profile, body.passphrase)
+            try:
+                archive = await asyncio.to_thread(profiles.seal, profile, body.passphrase)
+            except ValueError:
+                raise HTTPException(413, "profile_size") from None
             result = {"archive": archive}
         else:
             try:
@@ -1167,6 +1187,12 @@ async def api_list_forwards(request: Request) -> Dict[str, Any]:
                 "id": fid,
                 "slot_id": fwd["slot_id"],
                 "slot_label": slot.get("label", fwd["slot_id"]) if slot else "(usuniety)",
+                "service_list": profiles.services_for(fwd).model_dump(),
+                "revision": fwd.get("revision", 0),
+                "last_failure": rt.last_failure,
+                "last_failure_at": rt.last_failure_at,
+                "last_source": rt.last_source,
+                "checked_at": rt.probe_checked_at,
                 "slot_status": slot.get("status", "revoked") if slot else "revoked",
                 "label": fwd.get("label") or f"{fwd['target_host']}:{fwd['target_port']}",
                 "target_host": fwd["target_host"],
@@ -1248,6 +1274,82 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
             "client_cmd": _build_client_cmd(proto, local_port, fwd["label"], username),
         }
     }
+
+
+class ForwardPatch(profiles.Checked):
+    revision: int = Field(ge=0)
+    label: Optional[str] = Field(default=None, max_length=261)
+    slot_id: Optional[profiles.Identifier] = None
+    target_host: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    username: Optional[str] = Field(default=None, max_length=128)
+    password: Optional[str] = Field(default=None, max_length=256, repr=False)
+    clear_password: bool = False
+    service_list: Optional[profiles.ServiceList] = None
+    active: Optional[int] = Field(default=None, ge=0, le=7)
+
+
+@app.patch("/api/forwards/{fwd_id}")
+async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
+    _require_auth(request)
+    # Reject unexpected inputs without reflecting a password in validation errors.
+    if (request.headers.get("content-type", "").split(";")[0] != "application/json"
+            or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+        raise HTTPException(403, "edit_origin")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 16384:
+            raise HTTPException(413, "edit_input")
+        raw.extend(chunk)
+    try:
+        body = ForwardPatch.model_validate_json(raw)
+    except ValueError:
+        raise HTTPException(400, "edit_input") from None
+
+    async with STATE.lock:
+        fwd = STATE.forwards.get(fwd_id)
+        if not fwd:
+            raise HTTPException(404, "edit_missing")
+        if fwd.get("revision", 0) != body.revision:
+            raise HTTPException(409, "edit_stale")
+        rt = STATE.fwd_rt[fwd_id]
+        selected = body.service_list or profiles.services_for(fwd)
+        if body.active is not None:
+            if body.service_list is not None or body.active >= len(selected.services):
+                raise HTTPException(400, "edit_input")
+            selected.active = body.active
+        service = selected.services[selected.active]
+        sid = body.slot_id or fwd["slot_id"]
+        if any(STATE.slots.get(s, {}).get("status") in (None, "revoked")
+               for s in (sid, fwd["slot_id"])):
+            raise HTTPException(409, "edit_slot")
+        host = body.target_host.strip() if body.target_host is not None else fwd["target_host"]
+        if not SAFE_HOST_RE.fullmatch(host) or (body.clear_password and body.password):
+            raise HTTPException(400, "edit_input")
+        user = body.username.strip() if body.username is not None else fwd.get("username", "")
+        label = fwd["label"] if body.label is None else body.label.strip() or host
+        new_password = "" if body.clear_password else body.password or rt.password
+        identity_changed = (sid, host, user) != (fwd["slot_id"], fwd["target_host"], fwd.get("username", ""))
+        if identity_changed and rt.password and not (body.clear_password or body.password):
+            raise HTTPException(409, "edit_password")
+        route_changed = (sid, host, service.proto, service.port) != (
+            fwd["slot_id"], fwd["target_host"], fwd["proto"], fwd["target_port"])
+        if route_changed and rt.active_conns:
+            raise HTTPException(409, "edit_busy")
+        previous = fwd.copy()
+        fwd.update(slot_id=sid, target_host=host, label=label, username=user,
+                   proto=service.proto, target_port=service.port,
+                   service_list=selected.model_dump(), revision=body.revision + 1)
+        try:
+            STATE.save()
+        except OSError:
+            fwd.update(previous)
+            for key in set(fwd) - set(previous):
+                del fwd[key]
+            raise HTTPException(500, "edit_save") from None
+        rt.password = new_password
+        if route_changed:
+            rt.reset_observation()
+        return {"ok": True, "revision": fwd["revision"], "has_password": bool(rt.password)}
 
 
 @app.post("/api/forwards/{fwd_id}/probe")

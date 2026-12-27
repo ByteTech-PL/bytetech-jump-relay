@@ -4,15 +4,15 @@
 
 Samodzielny, **wieloarchitekturowy (`linux/amd64` i `linux/arm64`)** kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów **Windows, Linux i macOS** stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API i bez pobierania binarek na maszynie docelowej**.
 
-Wersja **2.3.0** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v9 · HexShield C6 / NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
+Wersja **2.4.0** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v9 · HexShield C6 / NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:2.3.0` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- **Docker Hub:** `szqub/bytetech-jump-relay:2.4.0` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
 - **Repozytorium:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
 
-## Profile sesji i stopka w 2.3.0
+## Profile sesji i stopka w 2.4.0
 
 - Wybierz **PL** lub **EN** na ekranie logowania lub w nagłówku panelu. Wybrany język zostaje w tej przeglądarce.
 - Wybierz **Profile → Zapis i eksport**. Potwierdź hasło operatora i podaj inne, długie hasło profilu (minimum 12 znaków). **Zapisz lokalnie** umieszcza zaszyfrowaną kopię w przeglądarce pod obecnym adresem panelu. **Eksportuj .btjr** pobiera przenośny plik. Kopię z listy można później pobrać lub usunąć.
@@ -92,7 +92,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:2.3.0
+  szqub/bytetech-jump-relay:2.4.0
 
 docker logs bytetech-jump-relay
 ```
@@ -171,9 +171,12 @@ Port SOCKS5 Slotu 1 (`127.0.0.1:14000` oraz alias `127.0.0.1:11080`) przekazuje 
   ```
 
 ### Inne hosty w sieci klienta bez obsługi SOCKS5 (RDP / WinRM / SSH)
-Użyj wbudowanej sekcji **Forwarder SOCKS5 → lokalny port** w panelu WWW:
-1. Wybierz aktywny **Slot**, podaj **Etykietę**, **Host docelowy** (np. `192.168.10.20`), **Port** i **Protokół** (`SSH`, `RDP`, `WinRM`, `HTTPS`, `HTTP`, `TCP`).
-2. Kliknij **`+ Dodaj forward`** — panel uruchomi lokalny listener na wolnym porcie z puli `14032–14049`, zestawiając połączenia przez SOCKS5 (`ATYP 0x01` IPv4 oraz `0x03` zdalny DNS), i poda gotową komendę klienta do skopiowania.
+W sekcji **Forwarder usług** wybierz slot i podaj zdalny adres. Etykieta, login i hasło są opcjonalne.
+
+1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985) lub SSH (22).
+2. Wybierz ikonę ołówka. Możesz zmienić każdy port lub dodać do pięciu własnych usług. Zmiana celu wymaga zamknięcia aktywnych połączeń. Dla równoległych usług użyj osobnych wpisów.
+3. Puste pole hasła zachowuje wartość. Aby ją usunąć, zaznacz odpowiednią opcję. Zmiana hosta, slotu lub użytkownika wymaga ponownego podania hasła albo jego usunięcia. Poprzednie zaszyfrowane kopie pozostają bez zmian, więc po edycji wyeksportuj nowy profil.
+4. Najedź na ikonę lub przejdź do niej tabulatorem. Komenda klienta i polecenie z hasłem to osobne akcje. Stan jest wynikiem ostatniej próby połączenia, nie potwierdzeniem logowania. Kropka udostępnia szczegóły pomiaru i poprzedniego błędu. Kliknięcie adresu kopiuje go razem z portem.
 
 Alternatywnie w repozytorium pozostawiony jest samodzielny skrypt [`proxy-fwd.ps1`](proxy-fwd.ps1) (czysty PowerShell/.NET):
 ```powershell
@@ -221,7 +224,7 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - `GET /api/status` — telemetria relay, slotów i tunelu (wymaga sesji)
 - `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — zarządzanie slotami
 - `POST /api/slots/{id}/kill` / `POST /api/kill-all` — natychmiastowe unieważnienie slotu/slotów
-- `GET /api/forwards` / `POST /api/forwards` / `DELETE /api/forwards/{id}` — forwarder SOCKS5
+- `GET /api/forwards` / `POST /api/forwards` / `PATCH /api/forwards/{id}` / `DELETE /api/forwards/{id}` — forwarder SOCKS5
 - `GET /s/{token}` / `GET /sh/{token}` — skrypty klienta dla Windows (PowerShell) oraz Linux/macOS (Bash)
 - `GET /api/slot-alive/{token}` — kontrola ważności tokenu (`200` / `401`)
 - `WS /ws/{slot_id}?token=...` — binarny mostek WebSocket ↔ `sshd` (`127.0.0.1:2222`)
@@ -240,3 +243,7 @@ Zatrzymanie kontenera automatycznie kończy proces `cloudflared` i zamyka tymcza
 ## Licencja
 
 [MIT](LICENSE)
+
+## Utrzymanie interfejsu
+
+Stosuj kodeks designu ByteTech v9 i wzornik paneli operatora. Polecenie `node tools/sync-ui.mjs <katalog-kitu> --check` porównuje lokalne kontrolki, obramowania i tokeny ze wzorcem. Pomiń `--check`, aby je odświeżyć, przejrzyj zmiany i sprawdź oba języki.

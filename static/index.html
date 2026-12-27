@@ -12,13 +12,15 @@
   <link rel="stylesheet" href="/static/brand/fonts/fonts.css">
   <link rel="stylesheet" href="/static/brand/bytetech.tokens.css">
   <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/app.css?ui=net-2">
+  <link rel="stylesheet" href="/static/brand/controls.css?v=2.4.0">
+  <link rel="stylesheet" href="/static/brand/operations.css?v=2.4.0">
+  <link rel="stylesheet" href="/static/app.css?v=2.4.0">
 </head>
 <body class="bt-root">
   <main id="login-view" class="login-shell" hidden>
     <div class="container login-head"><div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div><img class="brand-logo" src="/static/brand/bytetech-c6.svg" width="146" height="51" alt="ByteTech"></div>
     <section class="container login-stage" aria-labelledby="login-title">
-      <div class="login-content">
+      <div class="login-content edge-card">
         <h1 class="product-title" id="login-title">
           <img class="net-emblem" src="/static/brand/bytetech-hexshield-net.svg" width="70" height="70" alt="">
           <img class="wordmark" src="/static/brand/jump-relay.svg" width="5381" height="920" alt="Jump Relay">
@@ -28,12 +30,12 @@
           <label for="login-password">Hasło operatora</label>
           <div class="password">
             <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
-            <input id="login-password" name="password" type="password" autocomplete="current-password"
+            <input class="bt-input" id="login-password" name="password" type="password" autocomplete="current-password"
               placeholder="Wprowadź hasło" aria-describedby="login-error" required autofocus>
             <button type="button" id="reveal" aria-label="Pokaż hasło" aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button>
           </div>
           <p id="login-error" class="form-error" role="alert" hidden></p>
-          <button type="submit" class="btn btn-primary">Zaloguj się <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+          <button type="submit" class="btn btn-primary bt-button">Zaloguj się <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
         </form>
       </div>
       <div class="net-art" aria-hidden="true">
@@ -73,6 +75,7 @@
           <button type="button" id="open-profiles" class="profiles-button" aria-haspopup="dialog">Profile</button>
         </nav>
         <div class="topbar-actions">
+          <button type="button" class="motion-button" aria-label="Wstrzymaj animacje" data-pause-effects aria-pressed="false" title="Wstrzymaj animacje"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="pause-icon" d="M8 5v14M16 5v14"/><path class="play-icon" d="M7 4 20 12 7 20Z"/></svg></button>
           <div class="language" role="group" aria-label="Zmień język"><button type="button" lang="pl" data-language="pl" aria-pressed="true">PL</button><button type="button" lang="en" data-language="en" aria-pressed="false">EN</button></div>
           <button type="button" class="btn btn-ghost" id="btn-help"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Instrukcja</button>
           <button type="button" class="btn btn-ghost" id="btn-logout"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></svg>Wyloguj</button>
@@ -106,7 +109,7 @@
       </div>
       </section>
 
-      <section class="kpi-grid" aria-label="Podsumowanie stanu">
+      <section class="kpi-grid edge-card instrument" aria-label="Podsumowanie stanu">
         <div class="metric">
           <span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1"/></svg>Aktywne sloty</span>
           <strong id="kpi-slots">—</strong>
@@ -129,12 +132,12 @@
         </div>
       </section>
 
-      <section class="panel" id="sessions" aria-labelledby="slots-title">
+      <section class="panel edge-card instrument" id="sessions" aria-labelledby="slots-title">
         <div class="panel-head">
           <h2 id="slots-title">Sloty sesji</h2>
           <form id="create-slot-form" class="inline-form" autocomplete="off">
-            <input type="text" id="slot-label-input" maxlength="64" placeholder="Etykieta, np. Biuro-01" aria-label="Etykieta nowego slotu">
-            <button type="submit" class="btn btn-primary">+ Nowy slot</button>
+            <input class="bt-input" type="text" id="slot-label-input" maxlength="64" placeholder="Etykieta, np. Biuro-01" aria-label="Etykieta nowego slotu">
+            <button type="submit" class="btn btn-primary bt-button">+ Nowy slot</button>
           </form>
         </div>
         <div id="slots-list" class="slots-list"></div>
@@ -144,7 +147,7 @@
       </section>
 
       <!-- Forwarder Section -->
-      <section class="panel" id="services" aria-labelledby="fwd-title">
+      <section class="panel edge-card instrument" id="services" aria-labelledby="fwd-title">
         <div class="panel-head">
           <div>
             <h2 id="fwd-title">Forwarder usług</h2>
@@ -152,57 +155,36 @@
         </div>
 
         <form id="create-fwd-form" class="fwd-form" autocomplete="off">
-          <div class="field">
-            <label for="fwd-slot">Slot</label>
-            <select id="fwd-slot" required></select>
-          </div>
-          <div class="field">
-            <label for="fwd-label">Etykieta</label>
-            <input type="text" id="fwd-label" maxlength="64" placeholder="np. Router-01 / Serwer-01">
-          </div>
-          <div class="field field--grow">
-            <label for="fwd-host">Host docelowy</label>
-            <input type="text" id="fwd-host" maxlength="255" placeholder="np. 192.168.1.1" required>
-          </div>
-          <div class="field field--port">
-            <label for="fwd-port">Port</label>
-            <input type="number" id="fwd-port" min="1" max="65535" value="22" required>
-          </div>
-          <div class="field field--proto">
-            <label for="fwd-proto">Protokół</label>
-            <select id="fwd-proto">
-              <option value="ssh">SSH</option>
-              <option value="rdp">RDP</option>
-              <option value="winrm">WinRM</option>
-              <option value="https">HTTPS</option>
-              <option value="http">HTTP</option>
-              <option value="tcp">TCP</option>
-            </select>
-          </div>
-          <div class="field field--cred">
-            <label for="fwd-user">Login (opc.)</label>
-            <input type="text" id="fwd-user" maxlength="128" placeholder="np. admin">
-          </div>
-          <div class="field field--cred">
-            <label for="fwd-pass">Hasło (opc.)</label>
-            <input type="password" id="fwd-pass" maxlength="256" placeholder="w pamięci sesji" autocomplete="new-password">
-          </div>
-          <div class="field field--btn">
-            <button type="submit" class="btn btn-primary">+ Dodaj forward</button>
-          </div>
+          <label class="bt-field"><span class="bt-field__label">Slot</span>
+            <select class="bt-input" id="fwd-slot" required></select>
+          </label>
+          <label class="bt-field"><span class="bt-field__label">Etykieta</span>
+            <input class="bt-input" id="fwd-label" maxlength="64" placeholder="np. Biuro">
+          </label>
+          <label class="bt-field"><span class="bt-field__label">Zdalny adres</span>
+            <input class="bt-input bt-address" id="fwd-host" maxlength="255" placeholder="Host lub IP" required>
+          </label>
+          <label class="bt-field"><span class="bt-field__label">Login (opc.)</span>
+            <input class="bt-input" id="fwd-user" maxlength="128" placeholder="np. admin">
+          </label>
+          <label class="bt-field"><span class="bt-field__label">Hasło (opc.)</span>
+            <input class="bt-input" id="fwd-pass" type="password" maxlength="256" placeholder="w pamięci sesji" autocomplete="new-password">
+          </label>
+          <button type="submit" class="btn btn-primary bt-button">+ Dodaj host</button>
         </form>
 
         <div class="table-wrap">
-          <table class="data-table">
+          <table class="data-table" aria-labelledby="fwd-title">
             <thead>
               <tr>
-                <th>Stan</th>
-                <th>Etykieta / Slot</th>
-                <th>Cel za tunelem</th>
-                <th>Lokalny adres</th>
-                <th>Połączenia / Ruch</th>
-                <th>Komenda klienta</th>
-                <th class="col-actions">Akcje</th>
+                <th scope="col">Etykieta / Slot</th>
+                <th scope="col">Lokalny adres</th>
+                <th scope="col">Zdalny adres</th>
+                <th scope="col">Usługa</th>
+                <th scope="col">Połączenia</th>
+                <th scope="col">Ruch</th>
+                <th scope="col">Akcje</th>
+                <th scope="col">Stan</th>
               </tr>
             </thead>
             <tbody id="fwd-tbody"></tbody>
@@ -211,9 +193,9 @@
       </section>
     </main>
 
-    <footer class="footer">
+    <footer class="footer bt-divider">
       <div class="container footer-inner">
-        <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="32" height="20"> ByteTech NET · Jump Relay 2.3.0</span>
+        <span class="net-signature"><img src="/static/brand/net.svg" alt="" width="32" height="20"> ByteTech NET · Jump Relay 2.4.0</span>
         <div class="footer-tools">
           <div class="systems" role="group" aria-label="Systemy operacyjne">
             <img class="brand-icon" src="/static/brand/windows.svg" alt="Windows" title="Windows" width="22" height="22">
@@ -226,6 +208,45 @@
       </div>
     </footer>
   </div>
+
+  <div id="action-tip" class="bt-tooltip" role="tooltip" hidden></div>
+
+  <dialog id="edit-forward" aria-labelledby="edit-title" class="profiles edit-forward">
+    <div class="term-head">
+      <h2 id="edit-title">Edytuj host</h2>
+      <button id="edit-close" class="btn btn-ghost btn-xs" type="button">Zamknij</button>
+    </div>
+    <form class="edit-body" id="edit-form" autocomplete="off">
+      <div class="edit-fields">
+        <label class="bt-field"><span class="bt-field__label">Slot</span>
+          <select class="bt-input" id="edit-slot" required></select>
+        </label>
+        <label class="bt-field"><span class="bt-field__label">Etykieta</span>
+          <input class="bt-input" id="edit-label" maxlength="261">
+        </label>
+        <label class="bt-field"><span class="bt-field__label">Zdalny adres</span>
+          <input class="bt-input bt-address" id="edit-host" required maxlength="255">
+        </label>
+        <label class="bt-field"><span class="bt-field__label">Login (opc.)</span>
+          <input class="bt-input" id="edit-user" maxlength="128">
+        </label>
+        <label class="bt-field"><span class="bt-field__label">Nowe hasło</span>
+          <input class="bt-input" type="password" id="edit-password" maxlength="256" autocomplete="new-password" placeholder="Puste zachowuje hasło">
+        </label>
+        <label class="edit-clear"><input type="checkbox" id="edit-clear">Usuń zapisane hasło</label>
+      </div>
+      <div class="edit-heading"><h3>Usługi i porty</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="add-service">+ Własna usługa</button>
+      </div>
+      <div id="edit-services"></div>
+      <p class="bt-field__hint">Wybierz aktywną usługę. Lokalny port pozostanie ten sam. Po zmianie hasła zapisz nową kopię profilu.</p>
+      <p id="edit-error" class="form-error" role="alert" hidden></p>
+      <div class="edit-footer">
+        <button type="button" class="btn btn-ghost" id="edit-cancel">Anuluj</button>
+        <button type="submit" class="btn btn-primary bt-button">Zapisz zmiany</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="profiles" aria-labelledby="profile-title" class="profiles">
     <div class="term-head">
@@ -240,31 +261,31 @@
       <form id="profile-save" autocomplete="off">
         <p>Profil zawiera niezakończone sloty oraz ich przekierowania z loginami i hasłami. Klucze SSH, tokeny i hasło operatora pozostają poza plikiem.</p>
         <strong id="profile-count"></strong>
-        <label>Potwierdź hasło operatora<input type="password" name="operator" autocomplete="current-password" maxlength="1024" required></label>
-        <label>Osobne hasło profilu<input type="password" name="passphrase" autocomplete="new-password" minlength="12" maxlength="256" placeholder="Minimum 12 znaków" required></label>
-        <label>Powtórz hasło profilu<input type="password" name="repeat" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+        <label>Potwierdź hasło operatora<input class="bt-input" type="password" name="operator" autocomplete="current-password" maxlength="1024" required></label>
+        <label>Osobne hasło profilu<input class="bt-input" type="password" name="passphrase" autocomplete="new-password" minlength="12" maxlength="256" placeholder="Minimum 12 znaków" required></label>
+        <label>Powtórz hasło profilu<input class="bt-input" type="password" name="repeat" autocomplete="new-password" minlength="12" maxlength="256" required></label>
         <p>Hasła profilu nie można odzyskać. Kopia lokalna jest dostępna tylko w tej przeglądarce pod tym samym adresem panelu. Przed zmianą adresu wyeksportuj plik.</p>
         <div class="profile-actions">
           <button type="submit" class="btn btn-ghost" value="save">Zapisz lokalnie</button>
-          <button type="submit" class="btn btn-primary" value="export">Eksportuj .btjr</button>
+          <button type="submit" class="btn btn-primary bt-button" value="export">Eksportuj .btjr</button>
         </div>
       </form>
       <form id="profile-load" autocomplete="off" hidden>
-        <label>Zapisane w przeglądarce<select id="profile-list"></select></label>
+        <label>Zapisane w przeglądarce<select class="bt-input" id="profile-list"></select></label>
         <div class="profile-actions">
           <button type="button" id="profile-export" class="btn btn-ghost btn-sm">Pobierz kopię</button>
           <button type="button" id="profile-delete" class="btn btn-danger btn-sm">Usuń kopię</button>
         </div>
-        <label>Importuj zaszyfrowany plik<input id="profile-file" type="file" accept=".btjr"></label>
-        <label>Hasło profilu<input name="passphrase" type="password" autocomplete="off" maxlength="256" required></label>
-        <button id="profile-preview" type="submit" class="btn btn-primary">Odszyfruj i pokaż</button>
+        <label>Importuj zaszyfrowany plik<input class="bt-input" id="profile-file" type="file" accept=".btjr"></label>
+        <label>Hasło profilu<input class="bt-input" name="passphrase" type="password" autocomplete="off" maxlength="256" required></label>
+        <button id="profile-preview" type="submit" class="btn btn-primary bt-button">Odszyfruj i pokaż</button>
         <section id="profile-review" hidden>
           <h3>Zawartość profilu</h3>
           <div id="profile-summary"></div>
           <p id="profile-impact"></p>
           <div class="profile-actions">
             <button type="button" id="profile-store" class="btn btn-ghost">Zapisz kopię</button>
-            <button type="button" id="profile-apply" class="btn btn-primary">Przywróć</button>
+            <button type="button" id="profile-apply" class="btn btn-primary bt-button">Przywróć</button>
           </div>
         </section>
       </form>
@@ -304,24 +325,13 @@
         </section>
 
         <section class="help-section">
-          <h3>3. Forwarder usług i test połączenia</h3>
-          <ol class="help-list">
-            <li>W sekcji <strong>Forwarder usług</strong> wybierz aktywny <strong>Slot</strong>, podaj <strong>Host docelowy</strong> (IP lub nazwę widoczną z hosta zdalnego), <strong>Port</strong> i <strong>Protokół</strong>.</li>
-            <li>Opcjonalnie wpisz <strong>Login</strong> i <strong>Hasło</strong> — posłużą do automatycznego logowania z panelu (hasło przechowywane jest wyłącznie w pamięci sesji).</li>
-            <li>Po kliknięciu <strong>+ Dodaj forward</strong> panel od razu wykonuje test osiągalności TCP (oraz odczyt bannera SSH) i ustawia status <code>ONLINE (ms)</code> albo <code>BRAK POŁĄCZENIA</code>.</li>
-            <li>Przycisk <strong>Test</strong> przy każdym wierszu pozwala w dowolnej chwili ponowić sprawdzenie połączenia.</li>
-          </ol>
+          <h3>3. Host i usługi</h3>
+          <p>Wybierz slot, podaj zdalny adres i dodaj host. Etykieta, login i hasło są opcjonalne. W kolumnie Usługa wybierz RDP (3389), WinRM (5985) lub SSH (22). Przycisk edycji pozwala zmieniać porty, dodawać własne usługi oraz aktualizować hasło bez usuwania hosta.</p>
         </section>
-
         <section class="help-section">
-          <h3>4. Łączenie jednym kliknięciem wg protokołu</h3>
-          <ul class="help-list">
-            <li><strong>SSH</strong>: przycisk <strong>Konsola</strong> otwiera wbudowany terminal w przeglądarce i automatycznie loguje zapisanym loginem i hasłem.</li>
-            <li><strong>WinRM</strong>: przycisk <strong>Konsola</strong> otwiera terminal PowerShell w przeglądarce (NTLM z fallbackiem na Basic). Jeśli podano hasło, <strong>Kopiuj PS</strong> kopiuje gotowe polecenie PowerShell z <code>PSCredential</code>.</li>
-            <li><strong>HTTP / HTTPS</strong>: przycisk <strong>Otwórz</strong> uruchamia usługę w nowej karcie przez wbudowane proxy (obsługuje certyfikaty self-signed i wstrzykuje Basic Auth przy zapisanym loginie/haśle).</li>
-            <li><strong>RDP</strong>: przycisk <strong>Pobierz .rdp</strong> pobiera gotowy profil pod <code>mstsc</code> z wypełnionym adresem i loginem. Jeśli podano hasło, <strong>Kopiuj auto-login</strong> kopiuje polecenie <code>cmdkey + mstsc</code> do szybkiego uruchomienia w PowerShell.</li>
-            <li>Kolumna <strong>Lokalny adres</strong> (<code>127.0.0.1:14032–14049</code>) oraz <strong>Komenda klienta</strong> kopiują dane po kliknięciu jako wygodny fallback dla własnych klientów.</li>
-          </ul>
+          <h3>4. Akcje i stan</h3>
+          <p>Jeden wpis ma jeden port lokalny i jedną aktywną usługę. Przed zmianą celu zakończ aktywne połączenia. Najedź na ikonę lub przejdź do niej tabulatorem, by poznać działanie. Komenda klienta i kopia do automatycznego logowania to osobne przyciski. Chroń schowek, jeśli polecenie zawiera hasło.</p>
+          <p>Zielona kropka i czas oznaczają ostatnie udane połączenie z usługą. Czerwona oznacza błąd, żółta brak pomiaru, a szara wyłączony wpis. Wskaż kropkę, aby zobaczyć szczegóły. Pomiar nie potwierdza logowania.</p>
         </section>
 
         <section class="help-section">
@@ -343,13 +353,16 @@
         <section class="help-section"><h3>2. Local addresses</h3>
           <p>Click a port to copy its local address. SOCKS5 is the slot proxy. RDP, WinRM and SSH refer to the connected host.</p>
         </section>
-        <section class="help-section"><h3>3. Service forwarding</h3>
-          <p>Select the session and enter the destination, port and protocol. A username and password are optional. The panel displays connection status and latency after the test. Use Test to retry.</p>
+        <section class="help-section"><h3>3. Hosts and services</h3>
+          <p>Select a slot, enter a remote address and add a host. The label, username and password are optional. Choose RDP (3389), WinRM (5985) or SSH (22) in the Service column. Use Edit to change ports, add custom services or update the password without deleting the host.</p>
         </section>
-        <section class="help-section"><h3>4. Clients</h3>
-          <p>SSH and WinRM use the browser console. HTTP and HTTPS open in a separate tab. RDP provides a connection file. Copy a local address or client command to use another client. Treat commands containing credentials as sensitive.</p>
+        <section class="help-section">
+          <h3>4. Actions and status</h3>
+          <p>Each row has one local port and one active service. Close active connections before changing destinations. Hover or focus an icon for its description. The client command and automatic login have separate copy buttons. Protect clipboard contents if commands contain credentials.</p>
+          <p>A green dot and latency indicate the last successful connection. Red means an error, yellow means untested and gray means stopped. Select the dot for details. Latency does not confirm authentication.</p>
         </section>
-        <section class="help-section"><h3>5. Ending sessions</h3>
+        <section class="help-section">
+          <h3>5. Ending sessions</h3>
           <p>KILL revokes the slot token and key. End all stops active slots and forwards. The service keeps forwarding passwords in memory. An explicit profile export includes them in encrypted form.</p>
         </section>
         <section class="help-section"><h3>6. Encrypted profiles</h3>
@@ -371,8 +384,8 @@
         <button type="button" class="btn btn-ghost btn-xs" id="term-close">Zamknij</button>
       </div>
       <form id="term-cred-bar" class="term-cred-bar" autocomplete="off" hidden>
-        <input type="text" id="term-user" aria-label="Login" placeholder="Login" maxlength="128" required>
-        <input type="password" id="term-pass" aria-label="Hasło" placeholder="Hasło" maxlength="256" autocomplete="new-password">
+        <input class="bt-input" type="text" id="term-user" aria-label="Login" placeholder="Login" maxlength="128" required>
+        <input class="bt-input" type="password" id="term-pass" aria-label="Hasło" placeholder="Hasło" maxlength="256" autocomplete="new-password">
         <button type="submit" class="btn btn-primary btn-sm" id="term-connect">Połącz</button>
       </form>
       <div id="term-container" class="term-container"></div>
@@ -383,8 +396,10 @@
 
   <script src="/static/vendor/xterm.min.js"></script>
   <script src="/static/vendor/addon-fit.min.js"></script>
-  <script src="/static/language.js"></script>
-  <script src="/static/profiles.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/brand/edges.js?v=2.4.0"></script>
+  <script src="/static/language.js?v=2.4.0"></script>
+  <script src="/static/profiles.js?v=2.4.0"></script>
+  <script src="/static/forwards.js?v=2.4.0"></script>
+  <script src="/static/app.js?v=2.4.0"></script>
 </body>
 </html>

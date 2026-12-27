@@ -178,6 +178,9 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
           const item = document.createElement("li");
           item.textContent = f.label + " · " + f.proto.toUpperCase() + " · " + f.host + ":" + f.port +
             (f.has_password ? t(" · z hasłem", " · password included") : "");
+          if (f.services) {
+            item.textContent += " · " + f.services.map(s => s.name + " " + s.port).join(", ");
+          }
           ul.append(item);
         }
         box.append(title, ul);

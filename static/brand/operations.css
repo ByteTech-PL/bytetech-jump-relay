@@ -1,0 +1,133 @@
+/* ByteTech v9 · Operational UI. Use with the brand tokens. */
+body .edge-card {
+  position:relative;
+  --cut:19px;
+  border:0;
+  border-radius:0;
+  clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%,0 calc(100% - var(--cut)));
+}
+.edge-card > .light-guide {
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+  fill:none;stroke:var(--bt-accent);z-index:1;
+}
+.light-guide .rail {stroke:color-mix(in srgb,var(--bt-accent) 24%,var(--bt-border));stroke-width:1;opacity:.72}
+.light-guide .corner {stroke-width:1.6;opacity:.62}
+.edge-card:is(:hover,:focus-within) > .light-guide .rail {stroke:var(--bt-accent);opacity:.85}
+.edge-card:focus-visible {outline:3px solid var(--bt-focus);outline-offset:-5px}
+.edge-card:focus-visible > .light-guide .rail {stroke-width:4;stroke:var(--bt-focus)}
+@media(max-width:600px){body .edge-card {--cut:12px}}
+/* Instruments use a recessed display, four bevelled corners and a wider glow. */
+.instrument.edge-card {
+  --cut:16px;
+  --rim:color-mix(in srgb,var(--bt-accent) 32%,var(--bt-border));
+  min-width:0;
+  padding:clamp(22px,2vw,30px);
+  border:0;
+  border-radius:0;
+  clip-path:polygon(var(--cut) 0,calc(100% - var(--cut)) 0,100% var(--cut),100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,var(--cut) 100%,0 calc(100% - var(--cut)),0 var(--cut));
+  background:
+    repeating-linear-gradient(115deg,transparent 0 4px,var(--rim) 4px 7px) center 7px / 64px 5px no-repeat,
+    linear-gradient(180deg,color-mix(in srgb,var(--bt-accent) 8%,transparent),transparent 82px),
+    linear-gradient(150deg,color-mix(in srgb,var(--bt-surface) 75%,transparent),color-mix(in srgb,var(--bt-void) 73%,transparent));
+}
+.instrument.panel::after {display:none}
+.instrument > .light-guide .rail {stroke:var(--rim);opacity:1;stroke-width:1.5}
+.instrument > .light-guide .corner {stroke-width:2.5;opacity:.85}
+@media(max-width:760px){
+  .instrument.edge-card {--cut:12px;padding:24px 14px 18px}
+}
+.edge-card > .edge-sweep {
+  --peak:color-mix(in srgb,var(--bt-accent) 60%,var(--bt-white));
+  --thickness:2px;
+  position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden;
+}
+.edge-card:not(.edge-running) > .edge-sweep {display:none}
+.edge-sweep > s {
+  position:absolute;top:0;left:0;width:var(--span);height:var(--thickness);
+  background:linear-gradient(var(--axis,90deg),transparent,
+    color-mix(in srgb,var(--bt-accent) 31%,transparent) 23%,var(--peak) 50%,
+    color-mix(in srgb,var(--bt-accent) 31%,transparent) 77%,transparent);
+  opacity:.73;transition:opacity .28s;
+}
+.edge-sweep > s:nth-child(even) {--axis:180deg;width:var(--thickness);height:var(--span)}
+.edge-sweep > s:nth-child(2) {left:auto;right:0}
+.edge-sweep > s:nth-child(3) {top:auto;bottom:0}
+.edge-card:is(:hover,:focus-within) > .edge-sweep > s {opacity:1}
+.instrument > .edge-sweep {--thickness:2.4px}
+.bt-divider {
+  position:relative;
+  border-top:1px solid color-mix(in srgb,var(--bt-border) 75%,transparent);
+  --ray:var(--bt-branch-gradient,linear-gradient(90deg,var(--bt-accent-secondary),var(--bt-accent)));
+}
+.bt-divider::after {
+  content:"";
+  position:absolute;
+  pointer-events:none;
+  top:-1.5px;
+  left:0;
+  right:0;
+  height:2px;
+  z-index:1;
+  background:var(--ray) 0 0 / 100% 100% no-repeat;
+  mask-image:linear-gradient(90deg,transparent 0%,#0003 25%,black 78%,transparent);
+  mask-size:clamp(150px,26%,520px) 100%;
+  mask-repeat:no-repeat;
+  filter:drop-shadow(0 0 4px var(--bt-accent));
+  animation:separator-light 7s linear infinite;
+}
+.bt-divider:nth-child(odd)::after {animation-direction:reverse;animation-delay:-3.5s}
+@keyframes separator-light {
+  0% {mask-position:0 0;opacity:0}
+  7%,93% {opacity:1}
+  100% {mask-position:100% 0;opacity:0}
+}
+html.paused .bt-divider::after, html.paused .edge-sweep, .bt-divider.outside-view::after { animation-play-state:paused }
+@media(max-width:760px){.bt-divider::after{animation-duration:5s}}
+@media(prefers-reduced-motion:reduce){.edge-sweep,.bt-divider::after{display:none}}
+/* Controls complement the shared ByteTech v9 fields and buttons. */
+.bt-address, .bt-endpoint, .bt-indicator { font-family:var(--bt-font-code); font-variant-numeric:tabular-nums }
+.bt-address, .bt-control {
+  width:100%; min-width:0; min-height:44px; padding:10px 12px;
+  background:var(--bt-void); color:var(--bt-white); border:1px solid var(--bt-border);
+  border-radius:var(--bt-radius-sm); font-size:14px; text-align:center;
+}
+.bt-address:hover, .bt-control:hover, .bt-tool:hover, .bt-tool:focus-visible {
+  border-color:var(--bt-accent); color:var(--bt-accent);
+}
+.bt-control { font-family:var(--bt-font-ui); font-weight:600; text-align-last:center }
+.bt-endpoint {
+  display:flex; width:fit-content; max-width:100%; white-space:nowrap;
+  font-size:13px; padding:8px 0; color:var(--bt-accent); background:none; border:none;
+}
+.bt-endpoint > :first-child { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.bt-endpoint > :last-child { flex:none }
+.bt-endpoint:hover, .bt-endpoint:focus-visible { text-decoration:underline; text-underline-offset:4px }
+.bt-tools { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:5px }
+.bt-tool {
+  display:inline-grid; place-items:center; width:34px; min-height:34px; flex:none;
+  color:var(--bt-muted); background:var(--bt-void); border:1px solid var(--bt-border);
+  border-radius:var(--bt-radius-sm); cursor:pointer; padding:0;
+}
+.bt-tool svg { display:block; width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.bt-tool--primary { background:color-mix(in srgb,var(--bt-accent) 12%,var(--bt-void)); color:var(--bt-accent); border-color:color-mix(in srgb,var(--bt-accent) 40%,var(--bt-border)) }
+.bt-tool--danger { color:#ff91a4 }
+.bt-tool--danger:hover, .bt-tool--danger:focus-visible { border-color:#ff91a4; color:#ff91a4 }
+.bt-tool:disabled { opacity:.5; cursor:not-allowed }
+.bt-indicator {
+  display:inline-flex; justify-content:center; align-items:center; gap:9px; white-space:nowrap;
+  font-size:12px; font-weight:600; min-height:34px; color:var(--bt-muted); cursor:help;
+}
+.bt-indicator[data-state=online] { color:var(--bt-ui-ok) }
+.bt-indicator[data-state=error] { color:var(--bt-ui-error) }
+.bt-indicator[data-state=pending] { color:var(--bt-ui-warn) }
+.bt-indicator::before { content:""; flex:none; width:8px; height:8px; border-radius:50%; background:currentColor; box-shadow:0 0 10px currentColor }
+.bt-tooltip {
+  z-index:200; position:fixed; pointer-events:none; max-width:min(330px,calc(100vw - 24px));
+  padding:9px 12px; font:500 13px/1.5 var(--bt-font-ui); color:var(--bt-white); background:var(--bt-surface-raised);
+  box-shadow:var(--bt-shadow); border:1px solid #52657d; border-radius:var(--bt-radius-sm);
+  white-space:pre-line; overflow-wrap:anywhere;
+}
+@media (pointer:coarse), (max-width:760px) {
+  .bt-tool, .bt-indicator { min-width:44px; min-height:44px }
+  .bt-address, .bt-control { font-size:16px }
+}
