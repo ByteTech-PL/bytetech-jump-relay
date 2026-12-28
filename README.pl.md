@@ -4,15 +4,15 @@
 
 Samodzielny, **wieloarchitekturowy (`linux/amd64` i `linux/arm64`)** kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów **Windows, Linux i macOS** stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API i bez pobierania binarek na maszynie docelowej**.
 
-Wersja **2.4.2** zawiera panel WWW chroniony logowaniem z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
+Wersja **2.5.0** zawiera panel WWW chroniony logowaniem z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:2.4.2` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- [Wydania w Docker Hub](https://hub.docker.com/r/szqub/bytetech-jump-relay/tags) dla `linux/amd64` i `linux/arm64`
 - **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
 - **Repozytorium:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
 
-## Profile sesji i stopka w 2.4.2
+## Profile sesji
 
 - Wybierz **PL** lub **EN** na ekranie logowania lub w nagłówku panelu. Wybrany język zostaje w tej przeglądarce.
 - Wybierz **Profile → Zapis i eksport**. Potwierdź hasło operatora i podaj inne, długie hasło profilu (minimum 12 znaków). **Zapisz lokalnie** umieszcza zaszyfrowaną kopię w przeglądarce pod obecnym adresem panelu. **Eksportuj .btjr** pobiera przenośny plik. Kopię z listy można później pobrać lub usunąć.
@@ -40,8 +40,8 @@ Cloudflare Edge (Quick Tunnel, bez konta)
 Kontener Docker: bytetech-jump-relay
   ├─ cloudflared (tworzy tunel -> http://127.0.0.1:8080)
   ├─ FastAPI app.py (:8080)
-  │    ├─ Panel WWW z logowaniem (podpisane cookie HttpOnly, SameSite=Lax)
-  │    ├─ Generator skryptu klienta /s/<token> + kontrola /api/slot-alive/<token>
+  │    ├─ Panel WWW z logowaniem (podpisane cookie HttpOnly, SameSite=Strict)
+  │    ├─ Generator skryptu klienta /s/<grant> + kontrola /api/slot-alive/<token>
   │    ├─ Mostek binarny WebSocket <-> TCP 127.0.0.1:2222
   │    ├─ Manager slotów (klucze Ed25519, dynamiczny authorized_keys, zdalny KILL)
   │    └─ Wbudowany forwarder SOCKS5 (127.0.0.1:14032–14049)
@@ -55,14 +55,14 @@ Porty na Twoim hoście (wyłącznie 127.0.0.1)
   └─ 127.0.0.1:14032–14049   -> Forwarder SOCKS5 -> wybrane IP:port za tunelem
 ```
 
-### Co dzieje się na zdalnym hoście Linux / macOS (`/sh/<token>`)
+### Co dzieje się na zdalnym hoście Linux / macOS (`/sh/<grant>`)
 1. Sprawdza obecność wbudowanych narzędzi `ssh`, `curl` i `python3` (zero pakietów `pip`, zero zewnętrznych binarek).
 2. Tworzy prywatny katalog tymczasowy (`mktemp -d`) z `trap cleanup EXIT INT TERM`, który po wyjściu kasuje klucz, `known_hosts` i skrypt proxy.
-3. Generuje w nim czyste stdlib proxy **RFC 6455 WebSocket over TLS** (`ws_proxy.py`, TLS 1.2+ z fallbackiem dla self-signed proxy, obsługa `Ping`/`Pong` oraz `ssl.SSLSocket.pending()`).
+3. Generuje w nim czyste stdlib proxy **RFC 6455 WebSocket over TLS** (`ws_proxy.py`, TLS 1.2+ z weryfikacją certyfikatu i nazwy hosta, obsługa `Ping`/`Pong` oraz `ssl.SSLSocket.pending()`).
 4. Wykrywa system (`uname -s`): na **macOS (`Darwin`)** na porcie `rdp` slotu przekierowuje **Screen Sharing / VNC (`127.0.0.1:5900`)**; na **Linuxie** `127.0.0.1:3389`. Dynamiczny `SOCKS5`, `WinRM` i `SSH` (`22`) działają tak samo.
 5. Działa w pętli auto-reconnect (backoff 3–15 s), sprawdzając `GET /api/slot-alive/<token>` — po zdalnym **`KILL`** (`401`) sam kończy pracę i sprząta pliki tymczasowe.
 
-### Co dzieje się po uruchomieniu 1-linera na Windowsie klienta (`/s/<token>`)
+### Co dzieje się po uruchomieniu 1-linera na Windowsie klienta (`/s/<grant>`)
 1. Skrypt wymusza **TLS 1.2+** (omija domyślny TLS 1.0 w starszych Windows Server / PowerShell 5.1).
 2. Jeśli działa z uprawnieniami Administratora, sprawdza/uruchamia usługę **WinRM** i ustawia `LocalAccountTokenFilterPolicy = 1` (umożliwia zdalny WinRM dla kont lokalnych).
 3. Kompiluje w pamięci klasę C# 5 **`BtWssTcpProxy`** (zgodną z PowerShell 5.1 i PowerShell 7+), która wystawia lokalny socket loopback i tuneluje strumień TCP przez `ClientWebSocket` do `wss://<host>/ws/<slot_id>?token=<token>`.
@@ -77,54 +77,65 @@ Porty na Twoim hoście (wyłącznie 127.0.0.1)
 ## 2. Szybki start
 
 ### Opcja A — `docker compose` (zalecana)
+
+Uruchom w katalogu repozytorium. Przed aktualizacją wyeksportuj profil.
+
 ```powershell
-docker compose pull
-docker compose up -d
-docker logs bytetech-jump-relay
+docker compose up -d --build
+docker compose ps
 ```
-*(Aby zbudować lokalnie ze źródeł: `docker compose up -d --build`.)*
+
+Jeśli tag obrazu z pliku Compose jest już opublikowany, możesz zamiast budowania użyć `docker compose pull` i `docker compose up -d --no-build`.
 
 ### Opcja B — `docker run`
+
+Użyj obrazu 2.5.0 z rejestru lub przygotuj go lokalnie przez `docker compose build`. Dla własnych ustawień dodaj do `docker run` opcję `--env-file .env`.
+
 ```powershell
+docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 jump-relay-only
 docker run -d --name bytetech-jump-relay `
+  --network jump-relay-only `
   --restart unless-stopped `
-  -e ENABLE_CLOUDFLARED=true `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:2.4.2
+  szqub/bytetech-jump-relay:2.5.0
 
-docker logs bytetech-jump-relay
+docker ps --filter name=bytetech-jump-relay
 ```
+
+Sieć dla wariantu z `docker run` utwórz raz. Compose tworzy własną sieć. Użyj Dockera obsługującego izolację sieci mostkowej i porty publikowane wyłącznie na adresie lokalnym (Docker Engine 28 lub nowszy).
+
+| Źródło | Oczekiwany dostęp |
+|---|---|
+| Operator na hoście Dockera | Panel i opublikowane porty przez lokalny adres hosta |
+| Zatwierdzony klient zdalny | Tylko przydzielony slot przez zweryfikowany kanał |
+| Inny kontener | Bez bezpośredniego dostępu przez most sieciowy |
+| Inny komputer w LAN | Bez dostępu do lokalnych portów hosta |
+
+Nie dołączaj usługi do współdzielonej sieci i nie korzystaj z trybu sieci hosta. Dostęp administratora Dockera i procesów lokalnych jest uprzywilejowany. Przed aktualizacją wyeksportuj zaszyfrowany profil i zachowaj poprzedni obraz oraz plik Compose. Odtworzenie kontenera przerywa sesje. Po odtworzeniu sprawdź stan panelu i powiązania portów, a następnie ponownie połącz klientów. W razie potrzeby przywróć poprzedni obraz, zachowując izolację sieci.
 
 ### Konfiguracja (`.env`, opcjonalna)
 Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
 
 | Zmienna | Domyślnie | Opis |
 |---|---|---|
-| `RELAY_UI_PASSWORD` | losowe (w logu przy starcie) | Hasło operatora do panelu WWW |
+| `RELAY_UI_PASSWORD` | losowe, w pliku `/run/relay/ui-password` | Hasło operatora do panelu WWW |
 | `ENABLE_CLOUDFLARED` | `true` | Automatyczny start tymczasowego tunelu `*.trycloudflare.com` |
+| `RELAY_PUBLIC_URL` | adres Quick Tunnel | Własny adres HTTPS bez ścieżki dla klientów. Ustaw z `ENABLE_CLOUDFLARED=false`. |
+| `RELAY_WEB_DOMAIN` | puste | Osobna domena dla przekierowanych stron oglądanych zdalnie. Wymaga DNS i certyfikatu dla subdomen. |
 | `SESSION_SECRET` | losowy w `/data/.session_secret` | Sekret do podpisywania sesyjnych cookies |
 
-> **Uwaga:** jeśli nie podasz `RELAY_UI_PASSWORD`, kontener przy pierwszym starcie wygeneruje losowe hasło i wypisze je raz w `docker logs bytetech-jump-relay`. W trybie `cloudflared` każdy restart/odtworzenie kontenera tworzy nową losową subdomenę `*.trycloudflare.com` (propagacja DNS w Cloudflare zajmuje zwykle kilka–kilkadziesiąt sekund).
+Ustaw `RELAY_UI_PASSWORD` przed uruchomieniem kontenera. Jeśli zostawisz je puste, przy każdym starcie aplikacja zapisze nowe hasło w pliku `/run/relay/ui-password` dostępnym tylko dla administratora kontenera (0600). Odczytaj je prywatnie lub ustaw stałą wartość w lokalnym `.env` i odtwórz kontener. Nie dołączaj pliku do diagnostyki. Po zmianie adresu Quick Tunnel poczekaj na propagację DNS.
 
 ---
 
 ## 3. Praca z panelem operatora
 
-1. Otwórz **`http://127.0.0.1:8090`** (lub tymczasowy link `https://<losowy>.trycloudflare.com` z logów) i zaloguj się hasłem operatora.
+1. Otwórz **`http://127.0.0.1:8090`** i zaloguj się hasłem operatora. Bieżący adres Quick Tunnel znajdziesz w panelu.
 2. W sekcji **Sloty tuneli** wpisz opcjonalną etykietę (np. `Klient-DC01`) i kliknij **`+ Nowy slot`**.
-3. Wybierz zakładkę **`Windows (PS)` / `Linux / macOS`** na karcie slotu i skopiuj gotowy 1-liner:
-   - **Windows (PowerShell, najlepiej jako Administrator):**
-     ```powershell
-     (curl.exe -sk "https://<losowy>.trycloudflare.com/s/<token>") -join "`n" | iex
-     ```
-     Użycie `curl.exe -sk` omija błędy domyślnego TLS 1.0 i starych certyfikatów CA spotykane przy `irm` w Windows PowerShell 5.1.
-   - **Linux / macOS (Bash):**
-     ```bash
-     curl -fsSLk "https://<losowy>.trycloudflare.com/sh/<token>" | bash
-     ```
-     Korzysta wyłącznie ze standardowych `ssh`, `curl` i `python3`. Na macOS port `rdp` slotu automatycznie przekierowuje Screen Sharing / VNC (`127.0.0.1:5900`).
+3. Wybierz system na karcie slotu. Skopiuj polecenie z zalogowanego panelu. Uprawnienie do pobrania jest ważne 5 minut. Po upływie tego czasu skopiuj nowe polecenie. Na Windowsie użyj nowej sesji PowerShell. Na Linuxie i macOS są wymagane `ssh`, `curl` oraz `python3`.
+   Pobieranie i połączenie wymagają HTTPS oraz WSS z zaufanym certyfikatem dla właściwej nazwy. W sieci z prywatnym urzędem certyfikacji dodaj zatwierdzony certyfikat CA do magazynów zaufania systemu, curl i Pythona. Po błędzie sprawdź nazwę i łańcuch certyfikatów. Lokalny panel HTTP sam nie wystarcza do pobrania klienta.
 4. Po kilku sekundach slot zmieni status na **`ONLINE`**, pokazując IP źródłowe, uptime, transfer `RX / TX` i aktywne porty lokalne (kliknięcie kopiuje `127.0.0.1:<port>`).
 5. Aby natychmiast odciąć zdalnego klienta (również jeśli zostawiłeś okno otwarte na hoście klienta), kliknij **`KILL`** przy slocie (lub **`Kill All`** w górnym pasku):
    - unieważnia token slotu,
@@ -167,13 +178,13 @@ Port SOCKS5 Slotu 1 (`127.0.0.1:14000` oraz alias `127.0.0.1:11080`) przekazuje 
 - **Klient SSH / terminal (np. Electerm):** w ustawieniach Proxy wpisz `socks5://127.0.0.1:11080` (lub `14000`).
 - **Test `curl.exe` (DNS rozwiązywany po stronie zdalnego hosta):**
   ```powershell
-  curl.exe -k --socks5-hostname 127.0.0.1:11080 https://192.168.x.y
+  curl.exe --fail --socks5-hostname 127.0.0.1:11080 https://service.example.invalid
   ```
 
 ### Inne hosty w sieci klienta bez obsługi SOCKS5 (RDP / WinRM / SSH)
 W sekcji **Forwarder usług** wybierz slot i podaj zdalny adres. Etykieta, login i hasło są opcjonalne.
 
-1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985), SSH (22), HTTP (80) lub HTTPS (443). Dla usług WWW link **WWW** otwiera stronę przez proxy w nowej karcie. Otwieraj tylko zaufane strony.
+1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985), SSH (22), HTTP (80) lub HTTPS (443). Dla usług WWW link **WWW** otwiera stronę w nowej karcie pod osobnym adresem.
 2. Wybierz ikonę ołówka. Możesz zmienić każdy port lub dodać do pięciu własnych usług. Zmiana celu wymaga zamknięcia aktywnych połączeń. Dla równoległych usług użyj osobnych wpisów.
    Zapisane usługi pojawią się w grupie **Z innych hostów** w pozostałych wierszach, także nowych. Wybór kopiuje tylko nazwę, protokół i port. Lokalne nazwy mają pierwszeństwo. Każdą kopię możesz edytować niezależnie. Usługa jest dostępna, dopóki ma ją przynajmniej jeden aktywny host.
 3. Puste pole hasła zachowuje wartość. Aby ją usunąć, zaznacz odpowiednią opcję. Zmiana hosta, slotu lub użytkownika wymaga ponownego podania hasła albo jego usunięcia. Poprzednie zaszyfrowane kopie pozostają bez zmian, więc po edycji wyeksportuj nowy profil.
@@ -187,16 +198,21 @@ Alternatywnie w repozytorium pozostawiony jest samodzielny skrypt [`proxy-fwd.ps
 
 > **ICMP (`ping`):** protokół SOCKS5 przenosi wyłącznie ruch TCP — do sprawdzania osiągalności ICMP użyj sesji WinRM bezpośrednio na hoście slotu (`127.0.0.1:14002`).
 
+### Otwieranie stron WWW
+
+Lokalny panel HTTP otwiera każdą kartę pod osobną nazwą w `*.localhost`. Użyj przeglądarki obsługującej te nazwy. Link przejściowy jest jednorazowy i wygasa po 30 sekundach. Karta ma własną sesję na 15 minut. Po edycji celu, zamknięciu slotu lub wylogowaniu otwórz stronę ponownie z panelu.
+
+Dla zdalnego panelu ustaw `RELAY_PUBLIC_URL` oraz oddzielną domenę `RELAY_WEB_DOMAIN`, np. `sites.example.net`. Skieruj `*.sites.example.net` przez zatwierdzony serwer HTTPS do tej samej usługi, zachowując nagłówek Host i przekazując schemat HTTPS. Nie używaj domeny nadrzędnej panelu. Pojedynczy adres Quick Tunnel nie obsługuje osobnych domen. Bez konfiguracji domeny przycisk WWW w zdalnym panelu jest niedostępny.
+
+Relay przechowuje ciasteczka każdej strony w pamięci na czas jej sesji. Zapisane dane logowania WWW są używane tylko przez HTTPS ze zweryfikowanym certyfikatem celu. Strony wymagające ciasteczek odczytywanych z JavaScript, zewnętrznego logowania lub przekierowania na inny host mogą wymagać osobnego dostępu.
+
 ---
 
 ## 6. Rozwiązywanie problemów
 
-### WinRM: błąd `TrustedHosts` dla `127.0.0.1`
-Uruchom raz u siebie w PowerShellu jako Administrator:
-```powershell
-Set-Item WSMan:\localhost\Client\TrustedHosts -Value "127.0.0.1" -Concatenate -Force
-```
-Gdy lokalny provider `WSMan:` nie odpowiada, dopisz `127.0.0.1` do wartości `trusted_hosts` w kluczu rejestru `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Client`.
+### WinRM w przeglądarce
+
+Konsola w przeglądarce obsługuje WinRM przez HTTP z NTLM i obowiązkowym szyfrowaniem wiadomości. Nie ponawia próby przez Basic. Po błędzie sprawdź konfigurację usługi i zasady uwierzytelniania celu. Jeżeli host wymaga HTTPS, Kerberosa lub innej metody, użyj zatwierdzonego klienta natywnego i zweryfikuj tożsamość hosta. Zachowaj zasady bezpieczeństwa celu.
 
 ### Zdalny Windows nie ma `ssh.exe`
 Na zdalnej maszynie (jako Administrator):
@@ -208,17 +224,21 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ## 7. Bezpieczeństwo
 
+**Konsola SSH w przeglądarce.** Wybierz SSH, zapisz cel i otwórz edycję. Poproś administratora hosta o odcisk klucza serwera w formacie OpenSSH `SHA256:` niezależnym kanałem. Wklej go dla wskazanego hosta i portu. Konsola sprawdza odcisk przed logowaniem. Brak lub zmiana klucza zatrzyma połączenie. Po rotacji potwierdź nowy odcisk niezależnie i zastąp stary. Puste pole usuwa zaufanie. Każde przekierowanie ma własne wpisy dla portów. Zmiana hosta lub slotu je usuwa. Dotychczasowe wpisy i nowo zaimportowane profile wymagają rejestracji.
+
 - **Brak powłoki dla konta tunelu:** użytkownik `relay` w kontenerze ma `ForceCommand /sbin/nologin`, `PermitTTY no`, `PasswordAuthentication no`, `PermitOpen none` — służy wyłącznie do przekierowań wstecznych (`AllowTcpForwarding remote`).
 - **Odblokowany rekord `/etc/shadow` (`*`):** wymagany przez OpenSSH 10.x z `UsePAM no`, aby uwierzytelnianie kluczem publicznym działało poprawnie (hasło nadal jest całkowicie wyłączone).
 - **Izolacja slotów przez `permitlisten`:** każdy slot dostaje osobną parę kluczy **Ed25519** oraz ograniczenie `no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc,permitlisten="0.0.0.0:<port>"` wyłącznie na własne 4 porty — klucz jednego slotu nie może zająć portów innego.
 - **Bindowanie wyłącznie na `127.0.0.1`:** panel i wszystkie porty tuneli wystawiane są na loopback hosta.
 - **Stabilność OpenSSH:** `PerSourcePenalties no` (zapobiega banowaniu `127.0.0.1` po skanach z internetu trafiających przez proxy), `ClientAliveInterval 10` / `ClientAliveCountMax 2`, automatyczne czyszczenie wiszących sesji `sshd` dla danego slotu przy reconnectcie i `KILL`.
-- **Ochrona panelu:** wszystkie endpointy zarządzające wymagają podpisanego cookie (`HttpOnly`, `SameSite=Lax`, flaga `Secure` przez HTTPS). Porównywanie haseł i tokenów używa `hmac.compare_digest`.
+- **Ochrona panelu:** wszystkie endpointy zarządzające wymagają podpisanego cookie (`HttpOnly`, `SameSite=Strict`, flaga `Secure` przez HTTPS). Porównywanie haseł i tokenów używa `hmac.compare_digest`.
 - **Bezpieczeństwo kluczy na hoście klienta:** klucz prywatny slotu trafia wyłącznie do pliku tymczasowego z ACL dla bieżącego użytkownika i jest kasowany w `finally` po zamknięciu lub zdalnym `KILL`.
 
 ---
 
 ## 8. API (skrót)
+
+Dla żądań zmieniających stan, w tym logowania i wylogowania, podaj `Origin` zgodny ze schematem, hostem i portem panelu. Przeglądarka robi to automatycznie. Taka sama kontrola obowiązuje w konsoli przeglądarkowej. Natywne połączenie slotu ma własny token. Za serwerem pośredniczącym zachowaj `Host` i ustaw `FORWARDED_ALLOW_IPS` wyłącznie na adresy zaufanych serwerów pośredniczących.
 
 - `GET /api/health` — status kontenera i `cloudflared_url` (publiczny)
 - `POST /api/login` / `POST /api/logout` / `GET /api/me` — sesja operatora
@@ -226,7 +246,7 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — zarządzanie slotami
 - `POST /api/slots/{id}/kill` / `POST /api/kill-all` — natychmiastowe unieważnienie slotu/slotów
 - `GET /api/forwards` / `POST /api/forwards` / `PATCH /api/forwards/{id}` / `DELETE /api/forwards/{id}` — forwarder SOCKS5
-- `GET /s/{token}` / `GET /sh/{token}` — skrypty klienta dla Windows (PowerShell) oraz Linux/macOS (Bash)
+- `GET /s/{grant}` / `GET /sh/{grant}` — skrypty klienta dla Windows (PowerShell) oraz Linux/macOS (Bash)
 - `GET /api/slot-alive/{token}` — kontrola ważności tokenu (`200` / `401`)
 - `WS /ws/{slot_id}?token=...` — binarny mostek WebSocket ↔ `sshd` (`127.0.0.1:2222`)
 

@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import ipaddress
 import json
 import logging
@@ -18,13 +17,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
+import host_trust
 import profiles
+import websites
 from cryptography.exceptions import InvalidTag
-import httpx
 import paramiko
 import winrm
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, FileResponse, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
@@ -34,6 +35,36 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("bt-jump-relay")
+# HTTP request logs can include private paths and query parameters.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _event(operation: str, outcome: str, level: int = logging.INFO) -> str:
+    """Only call with fixed event names. No request values or exception text."""
+    reference = secrets.token_hex(6)
+    logger.log(level, "operation=%s outcome=%s ref=%s", operation, outcome, reference)
+    return reference
+
+
+def _operator_password(path: Path) -> str:
+    configured = os.environ.get("RELAY_UI_PASSWORD")
+    if configured:
+        if path.exists():
+            path.unlink(missing_ok=True)
+        return configured
+
+    # mkstemp creates a private file before any secret is written. Rotate on restart.
+    generated = secrets.token_urlsafe(24)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".ui-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(generated)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    _event("dashboard_setup", "temporary_password_ready")
+    return generated
+
 
 BASE_DIR = Path("/app")
 STATIC_DIR = BASE_DIR / "static"
@@ -57,13 +88,7 @@ ENABLE_CLOUDFLARED = os.environ.get("ENABLE_CLOUDFLARED", "true").strip().lower(
     "yes",
     "on",
 )
-RAW_UI_PASSWORD = os.environ.get("RELAY_UI_PASSWORD", "")
-if not RAW_UI_PASSWORD:
-    RAW_UI_PASSWORD = secrets.token_urlsafe(12)
-    logger.warning(
-        "RELAY_UI_PASSWORD was empty; generated one-time session password: %s",
-        RAW_UI_PASSWORD,
-    )
+RAW_UI_PASSWORD = _operator_password(Path("/run/relay/ui-password"))
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -162,8 +187,8 @@ class RelayState:
                 self.slot_rt.setdefault(sid, SlotRuntime())
             for fid in self.forwards:
                 self.fwd_rt.setdefault(fid, ForwardRuntime())
-        except Exception as exc:
-            logger.error("Failed to load state file: %s", exc)
+        except Exception:
+            _event("load_state", "failed", logging.ERROR)
 
     def save(self) -> None:
         payload = {
@@ -300,8 +325,8 @@ def _kill_sshd_for_ports(ports: List[int]) -> List[int]:
             killed.append(pid)
         except ProcessLookupError:
             continue
-        except Exception as exc:
-            logger.warning("Failed to terminate pid %s: %s", pid, exc)
+        except Exception:
+            _event("stop_listener", "failed", logging.WARNING)
 
     if killed:
         time.sleep(0.15)
@@ -352,7 +377,23 @@ def _is_authenticated(request: Request) -> bool:
         return False
 
 
+def _operator_origin(connection: Request | WebSocket) -> bool:
+    # Validate the browser's complete origin against the actual URL as seen
+    # after trusted proxy handling. Do not derive trust from forwarded host names.
+    scheme = {"ws": "http", "wss": "https"}.get(connection.url.scheme, connection.url.scheme)
+    expected = f"{scheme}://{connection.url.netloc}".lower()
+    if connection.headers.getlist("origin") != [expected]:
+        return False
+    if connection.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        return False
+    if connection.url.hostname in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    return expected == _client_origin() and not websites.is_site(connection.url.hostname or "")
+
+
 def _is_ws_authenticated(ws: WebSocket) -> bool:
+    if not _operator_origin(ws):
+        return False
     cookie = ws.cookies.get(SESSION_COOKIE)
     if not cookie:
         return False
@@ -368,12 +409,43 @@ def _require_auth(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Wymagane logowanie.")
 
 
+def _client_origin() -> str:
+    """Only operator configuration or the supervised tunnel can name a download host."""
+    value = (os.environ.get("RELAY_PUBLIC_URL") or STATE.cloudflared_url or "").rstrip("/")
+    if not re.fullmatch(r"https://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?", value):
+        return ""
+    try:
+        if urlparse(value).port == 0:
+            return ""
+    except ValueError:
+        return ""
+    return value.lower().removesuffix(":443")
+
+
+def _download_slot(grant: str, request: Request) -> dict:
+    origin = _client_origin()
+    if not origin or request.url.scheme != "https" or str(request.base_url).rstrip("/").lower() != origin:
+        raise HTTPException(403, "verified_https_required")
+    try:
+        slot_id = SERIALIZER.loads(grant, salt="bt-slot-download", max_age=300)
+    except BadSignature:
+        raise HTTPException(401, "download_expired") from None
+    slot = STATE.slots.get(slot_id)
+    if not slot or slot.get("status") == "revoked":
+        raise HTTPException(401, "slot_inactive")
+    return slot
+
+
+def _relay_host_key() -> str:
+    # The container entrypoint creates the server host keys before starting the API.
+    parts = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text(encoding="ascii").split()
+    if len(parts) < 2 or parts[0] != "ssh-ed25519" or not re.fullmatch(r"[a-zA-Z0-9+/=]+", parts[1]):
+        raise HTTPException(503, "relay_identity_unavailable")
+    return "bt-jump-relay " + " ".join(parts[:2])
+
+
 def _public_base_url(request: Request) -> str:
-    if STATE.cloudflared_url:
-        return STATE.cloudflared_url.rstrip("/")
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    return f"{proto}://{host}".rstrip("/")
+    return _client_origin() or str(request.base_url).rstrip("/")
 
 
 def _client_ip_from_ws(ws: WebSocket) -> str:
@@ -450,7 +522,12 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
     except Exception as exc:
         if revision != fwd.get("revision", 0):
             raise HTTPException(409, "edit_stale") from None
-        error = "Timeout — brak odpowiedzi" if isinstance(exc, TimeoutError) else str(exc)
+        if isinstance(exc, TimeoutError):
+            error = "Timeout — brak odpowiedzi"
+        elif isinstance(exc, ConnectionRefusedError):
+            error = "Connection refused"
+        else:
+            error = "Connection failed [" + _event("probe", "failed", logging.WARNING) + "]"
         rt.record("test", error=error)
     finally:
         if writer is not None:
@@ -468,14 +545,14 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
 
 
 def _build_ps_command(base_url: str, token: str) -> str:
-    return f'(curl.exe -sk "{base_url}/s/{token}") -join "`n" | iex'
+    return f'& {{ $client = curl.exe -q -fsS --proto "=https" --tlsv1.2 "{base_url}/s/{token}"; if ($LASTEXITCODE -eq 0) {{ $client -join "`n" | iex }} else {{ throw "Download failed. Check TLS and request a new link." }} }}'
 
 
 def _build_sh_command(base_url: str, token: str) -> str:
-    return f'curl -fsSLk "{base_url}/sh/{token}" | bash'
+    return f'(client=$(curl -q -fsS --proto "=https" --tlsv1.2 "{base_url}/sh/{token}") && printf "%s" "$client" | bash)'
 
 
-def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], base_url: str) -> Dict[str, Any]:
+def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]]) -> Dict[str, Any]:
     sid = slot["id"]
     rt = STATE.slot_rt.setdefault(sid, SlotRuntime())
     ports = slot["ports"]
@@ -496,11 +573,16 @@ def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], b
     if status == "online" and rt.connected_since:
         uptime_sec = max(0, int(now - rt.connected_since))
 
-    token = slot["token"]
-    script_url = f"{base_url}/s/{token}"
-    ps_cmd = _build_ps_command(base_url, token)
-    sh_script_url = f"{base_url}/sh/{token}"
-    sh_cmd = _build_sh_command(base_url, token)
+    origin = _client_origin()
+    if origin and status != "revoked":
+        # A dashboard-issued, short-lived download grant is distinct from a running slot.
+        grant = SERIALIZER.dumps(sid, salt="bt-slot-download")
+        script_url = f"{origin}/s/{grant}"
+        ps_cmd = _build_ps_command(origin, grant)
+        sh_script_url = f"{origin}/sh/{grant}"
+        sh_cmd = _build_sh_command(origin, grant)
+    else:
+        script_url = ps_cmd = sh_script_url = sh_cmd = ""
 
     return {
         "id": sid,
@@ -633,9 +715,9 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
             t1 = asyncio.create_task(pump(c_reader, u_writer, True))
             t2 = asyncio.create_task(pump(u_reader, c_writer, False))
             await asyncio.gather(t1, t2, return_exceptions=True)
-        except Exception as exc:
-            rt.record("connection", error=str(exc))
-            logger.debug("Forward %s (%s:%s) error: %s", fid, target_host, target_port, exc)
+        except Exception:
+            ref = _event("forward", "failed", logging.WARNING)
+            rt.record("connection", error=f"Connection failed [{ref}]")
         finally:
             rt.active_conns = max(0, rt.active_conns - 1)
             for w in (c_writer, u_writer):
@@ -648,14 +730,7 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
 
     server = await asyncio.start_server(handle_client, "0.0.0.0", local_port)
     rt.server = server
-    logger.info(
-        "Forward %s started: 0.0.0.0:%d -> slot %s SOCKS5 -> %s:%d",
-        fid,
-        local_port,
-        slot_id,
-        target_host,
-        target_port,
-    )
+    _event("forward", "started")
 
 
 async def _stop_forward_server(fid: str) -> None:
@@ -742,21 +817,20 @@ async def _run_cloudflared_loop() -> None:
                             STATE.cloudflared_url = url
                             STATE.cloudflared_status = "online"
                             STATE.cloudflared_error = None
-                            logger.info("Cloudflare Quick Tunnel active: %s", url)
+                            _event("tunnel", "online")
                     elif "ERR" in text or "error" in text.lower():
-                        if STATE.cloudflared_status != "online":
-                            STATE.cloudflared_error = text[-240:]
+                        if STATE.cloudflared_status != "online" and not STATE.cloudflared_error:
+                            STATE.cloudflared_error = _event("tunnel", "retrying", logging.WARNING)
 
             await asyncio.gather(
                 watch_stream(proc.stdout),
                 watch_stream(proc.stderr),
             )
-            rc = await proc.wait()
+            await proc.wait()
             STATE.cloudflared_proc = None
             STATE.cloudflared_status = "reconnecting"
             STATE.cloudflared_url = None
-            STATE.cloudflared_error = f"cloudflared exited with code {rc}"
-            logger.warning("cloudflared exited with code %s, restarting in %ds", rc, backoff)
+            STATE.cloudflared_error = _event("tunnel", "exited", logging.WARNING)
         except asyncio.CancelledError:
             if proc is not None and proc.returncode is None:
                 proc.terminate()
@@ -767,10 +841,9 @@ async def _run_cloudflared_loop() -> None:
             STATE.cloudflared_proc = None
             STATE.cloudflared_status = "stopped"
             raise
-        except Exception as exc:
+        except Exception:
             STATE.cloudflared_status = "error"
-            STATE.cloudflared_error = str(exc)
-            logger.error("cloudflared supervisor error: %s", exc)
+            STATE.cloudflared_error = _event("tunnel", "failed", logging.ERROR)
 
         await asyncio.sleep(backoff)
         backoff = min(backoff * 2, 30)
@@ -786,8 +859,8 @@ async def lifespan(_: FastAPI):
         if slot and slot.get("status") != "revoked":
             try:
                 await _start_forward_server(fwd)
-            except Exception as exc:
-                logger.error("Failed to restore forward %s: %s", fid, exc)
+            except Exception:
+                _event("restore_forward", "failed", logging.ERROR)
 
     if ENABLE_CLOUDFLARED:
         STATE.cloudflared_task = asyncio.create_task(_run_cloudflared_loop())
@@ -807,6 +880,37 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="ByteTech Jump Relay", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _error_detail(operation: str) -> dict:
+    return {"code": "operation_failed", "reference": _event(operation, "failed", logging.ERROR)}
+
+
+WEB_VIEWS = websites.Views()
+
+
+@app.middleware("http")
+async def operator_errors(request: Request, call_next):
+    try:
+        if websites.is_site(request.url.hostname or ""):
+            return await _serve_website(request)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not _operator_origin(request):
+            return JSONResponse({"detail": "invalid_origin"}, status_code=403)
+        return await call_next(request)
+    except Exception:
+        return JSONResponse({"detail": _error_detail("request")}, status_code=500)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, _exc: RequestValidationError):
+    # Keep the status and form guidance without returning submitted values.
+    return JSONResponse({"detail": "invalid_request"}, status_code=422)
+
+
+def _terminal_error(operation: str, english: bool) -> str:
+    reference = _event(operation, "failed", logging.WARNING)
+    label = "Operation failed. Reference" if english else "Błąd operacji. Numer zgłoszenia"
+    return json.dumps({"type": "out", "data": f"\r\n{label} {reference}\r\n"})
 
 
 class LoginBody(BaseModel):
@@ -855,15 +959,12 @@ async def api_login(body: LoginBody, request: Request) -> JSONResponse:
         raise HTTPException(status_code=401, detail="Nieprawidlowe haslo.")
     token = SERIALIZER.dumps({"auth": True, "ts": time.time()})
     resp = JSONResponse({"ok": True})
-    is_https = (
-        request.headers.get("x-forwarded-proto", "").lower() == "https"
-        or request.url.scheme == "https"
-    )
+    is_https = request.url.scheme == "https"
     resp.set_cookie(
         key=SESSION_COOKIE,
         value=token,
         httponly=True,
-        samesite="lax",
+        samesite="strict",
         secure=is_https,
         max_age=SESSION_MAX_AGE,
         path="/",
@@ -872,7 +973,9 @@ async def api_login(body: LoginBody, request: Request) -> JSONResponse:
 
 
 @app.post("/api/logout")
-async def api_logout() -> JSONResponse:
+async def api_logout(request: Request) -> JSONResponse:
+    _require_auth(request)
+    WEB_VIEWS.close(_view_owner(request))
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(key=SESSION_COOKIE, path="/")
     return resp
@@ -905,6 +1008,7 @@ async def api_status(request: Request) -> Dict[str, Any]:
         "cloudflared_enabled": ENABLE_CLOUDFLARED,
         "cloudflared_status": STATE.cloudflared_status,
         "cloudflared_url": STATE.cloudflared_url,
+        "configured_origin": _client_origin() if os.environ.get("RELAY_PUBLIC_URL") else "",
         "cloudflared_error": STATE.cloudflared_error,
         "public_url": _public_base_url(request),
         "slot_count": len(active_slots),
@@ -923,7 +1027,7 @@ async def api_list_slots(request: Request) -> Dict[str, Any]:
     listening_map = _get_listening_ports()
     base_url = _public_base_url(request)
     items = [
-        _serialize_slot(s, listening_map, base_url)
+        _serialize_slot(s, listening_map)
         for s in sorted(STATE.slots.values(), key=lambda x: x["slot_index"])
     ]
     return {"slots": items, "public_url": base_url}
@@ -1110,7 +1214,8 @@ async def profile_operation(operation: str, request: Request) -> JSONResponse:
                 except HTTPException:
                     raise
                 except Exception:
-                    raise HTTPException(409, "profile_failed") from None
+                    ref = _event("restore_profile", "failed", logging.ERROR)
+                    raise HTTPException(409, {"code": "profile_failed", "reference": ref}) from None
                 result = {"ok": True}
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
@@ -1129,7 +1234,7 @@ async def api_create_slot(body: CreateSlotBody, request: Request) -> Dict[str, A
 
     listening_map = _get_listening_ports()
     return {
-        "slot": _serialize_slot(slot, listening_map, _public_base_url(request))
+        "slot": _serialize_slot(slot, listening_map)
     }
 
 
@@ -1199,6 +1304,8 @@ async def api_list_forwards(request: Request) -> Dict[str, Any]:
                 "target_port": fwd["target_port"],
                 "local_port": fwd["local_port"],
                 "proto": fwd["proto"],
+                "ssh_fingerprint": host_trust.current(fwd),
+                "website_available": bool(websites.site_suffix(request, _client_origin())),
                 "username": username,
                 "has_password": bool(rt.password),
                 "running": running,
@@ -1223,7 +1330,7 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
         raise HTTPException(status_code=400, detail="Nieprawidlowy adres docelowy.")
     proto = body.proto.strip().lower()
     if proto not in VALID_PROTOS:
-        raise HTTPException(status_code=400, detail=f"Nieobslugiwany protokol: {proto}")
+        raise HTTPException(status_code=400, detail="Nieobslugiwany protokol.")
 
     username = body.username.strip()
     password = body.password
@@ -1250,10 +1357,10 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
         STATE.fwd_rt[fid] = rt
         try:
             await _start_forward_server(fwd)
-        except Exception as exc:
+        except Exception:
             STATE.forwards.pop(fid, None)
             STATE.fwd_rt.pop(fid, None)
-            raise HTTPException(status_code=500, detail=f"Nie udalo sie uruchomic listenera: {exc}")
+            raise HTTPException(500, _error_detail("start_forward")) from None
         STATE.save()
 
     # A poll can expose the row before its initial test completes. An edit
@@ -1292,6 +1399,7 @@ class ForwardPatch(profiles.Checked):
     username: Optional[str] = Field(default=None, max_length=128)
     password: Optional[str] = Field(default=None, max_length=256, repr=False)
     clear_password: bool = False
+    ssh_fingerprint: Optional[str] = Field(default=None, max_length=50)
     service_list: Optional[profiles.ServiceList] = None
     active: Optional[int] = Field(default=None, ge=0, lt=profiles.MAX_SERVICES)
 
@@ -1341,11 +1449,15 @@ async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
             raise HTTPException(409, "edit_password")
         route_changed = (sid, host, service.proto, service.port) != (
             fwd["slot_id"], fwd["target_host"], fwd["proto"], fwd["target_port"])
-        if route_changed and rt.active_conns:
+        if (route_changed or body.ssh_fingerprint is not None) and rt.active_conns:
             raise HTTPException(409, "edit_busy")
+        try:
+            pins = host_trust.updated(fwd, sid, host, selected, body.ssh_fingerprint)
+        except ValueError:
+            raise HTTPException(400, "edit_ssh_pin") from None
         previous = fwd.copy()
         fwd.update(slot_id=sid, target_host=host, label=label, username=user,
-                   proto=service.proto, target_port=service.port,
+                   proto=service.proto, target_port=service.port, ssh_pins=pins,
                    service_list=selected.model_dump(), revision=body.revision + 1)
         try:
             STATE.save()
@@ -1353,7 +1465,7 @@ async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
             fwd.update(previous)
             for key in set(fwd) - set(previous):
                 del fwd[key]
-            raise HTTPException(500, "edit_save") from None
+            raise HTTPException(500, _error_detail("save_forward")) from None
         rt.password = new_password
         if route_changed:
             rt.reset_observation()
@@ -1488,27 +1600,24 @@ async def api_slot_alive(token: str) -> JSONResponse:
 
 @app.get("/s/{token}", response_class=PlainTextResponse)
 async def api_slot_script(token: str, request: Request) -> PlainTextResponse:
-    slot = _find_slot_by_token(token)
-    if not slot or slot.get("status") == "revoked":
-        return PlainTextResponse(
-            "Write-Host '[ByteTech Jump Relay] Slot zakonczony (KILL) lub nieprawidlowy token.' -ForegroundColor Red\n",
-            status_code=401,
-        )
-
-    base_url = _public_base_url(request)
+    slot = _download_slot(token, request)
+    base_url = _client_origin()
     parsed = urlparse(base_url)
-    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_scheme = "wss"
+    relay_identity = _relay_host_key()
     ws_url = f"{ws_scheme}://{parsed.netloc}/ws/{slot['id']}?token={slot['token']}"
     alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
     ports = slot["ports"]
     sid = slot["id"]
-    label_safe = (slot.get("label") or f"Slot {slot['slot_index'] + 1}").replace("'", "''")
     priv_key = slot["private_key"].replace("\r\n", "\n").strip() + "\n"
 
     # Build classic C# 5 code compatible with both Windows PowerShell 5.1 and PowerShell 7+
-    ps_script = f"""# ByteTech Jump Relay - Slot: {label_safe} ({sid})
+    ps_script = f"""# ByteTech Jump Relay
 # Zero-.exe PowerShell + built-in ssh.exe over WSS (TLS 1.2+)
 $ErrorActionPreference = 'Stop'
+if ([System.Net.ServicePointManager]::ServerCertificateValidationCallback -or ('BtWssTcpProxy' -as [type])) {{
+    throw 'Start a fresh PowerShell process using the system certificate policy.'
+}}
 
 # Force TLS 1.2+ (fixes older Windows Server PS 5.1 default TLS 1.0)
 try {{
@@ -1519,7 +1628,6 @@ try {{
 }} catch {{}}
 
 $SlotId    = '{sid}'
-$SlotLabel = '{label_safe}'
 $WsUrl     = '{ws_url}'
 $AliveUrl  = '{alive_url}'
 $PortSocks = {ports['socks']}
@@ -1527,7 +1635,7 @@ $PortRdp   = {ports['rdp']}
 $PortWinrm = {ports['winrm']}
 $PortSsh   = {ports['ssh']}
 
-Write-Host "=== ByteTech Jump Relay :: $SlotLabel ($SlotId) ===" -ForegroundColor Cyan
+Write-Host "=== ByteTech Jump Relay ===" -ForegroundColor Cyan
 
 # Check OpenSSH client availability
 $SshCmd = Get-Command ssh.exe -ErrorAction SilentlyContinue
@@ -1556,7 +1664,7 @@ if ($IsAdmin) {{
             Write-Host "[OK] WinRM / LocalAccountTokenFilterPolicy gotowe" -ForegroundColor Green
         }}
     }} catch {{
-        Write-Host "[!] Ostrzezenie WinRM: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "[!] WinRM setup did not complete." -ForegroundColor Yellow
     }}
 }} else {{
     Write-Host "[i] Brak uprawnien administratora - pomijam konfiguracje WinRM." -ForegroundColor DarkGray
@@ -1565,24 +1673,11 @@ if ($IsAdmin) {{
 # Helper: check whether slot is still alive (returns $false on HTTP 401 KILL)
 function Test-BtSlotAlive {{
     param([string]$Url)
-    try {{
-        $code = & curl.exe -sk -o NUL -w "%{{http_code}}" --max-time 8 $Url 2>$null
-        if ($LASTEXITCODE -eq 0 -and $code -eq '401') {{
-            return $false
-        }}
-        if ($LASTEXITCODE -eq 0 -and $code -eq '200') {{
-            return $true
-        }}
-    }} catch {{}}
-    try {{
-        $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
-        return ($resp.StatusCode -eq 200)
-    }} catch {{
-        if ($_.Exception.Response -and ([int]$_.Exception.Response.StatusCode -eq 401)) {{
-            return $false
-        }}
-        return $true
+    $code = & curl.exe -q -s --proto '=https' --tlsv1.2 -o NUL -w "%{{http_code}}" --max-time 8 $Url 2>$null
+    if ($LASTEXITCODE -in 51,58,60,77,82,83,90,91) {{
+        throw 'TLS verification failed. Check the hostname and the approved certificate authority.'
     }}
+    return ($code -ne '401')
 }}
 
 # Compile classic C# 5 WebSocket <-> TCP loopback proxy (PS 5.1 & PS 7 compatible)
@@ -1591,10 +1686,9 @@ if (-not ('BtWssTcpProxy' -as [type])) {{
 using System;
 using System.IO;
 using System.Net;
-using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Security.Cryptography.X509Certificates;
+using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -1604,6 +1698,7 @@ public class BtWssTcpProxy : IDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
     public int LocalPort {{ get; private set; }}
+    public volatile bool TrustFailed;
 
     private static bool _tlsConfigured = false;
     private static readonly object _tlsLock = new object();
@@ -1631,10 +1726,6 @@ public class BtWssTcpProxy : IDisposable
                     ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | (SecurityProtocolType)12288;
                 }}
                 catch {{ }}
-                ServicePointManager.ServerCertificateValidationCallback = delegate(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e)
-                {{
-                    return true;
-                }};
             }}
             catch {{ }}
             _tlsConfigured = true;
@@ -1655,11 +1746,11 @@ public class BtWssTcpProxy : IDisposable
             {{
                 break;
             }}
-            catch (Exception ex)
+            catch (Exception)
             {{
                 if (!_cts.IsCancellationRequested)
                 {{
-                    Console.WriteLine("[BtWssTcpProxy] Accept error: " + ex.Message);
+                    Console.WriteLine("[BtWssTcpProxy] Could not accept connection.");
                 }}
                 if (client != null) {{ try {{ client.Close(); }} catch {{ }} }}
             }}
@@ -1693,14 +1784,18 @@ public class BtWssTcpProxy : IDisposable
         }}
         catch (Exception ex)
         {{
-            if (!_cts.IsCancellationRequested)
+            for (Exception cause = ex; cause != null; cause = cause.InnerException)
             {{
-                Console.WriteLine("[BtWssTcpProxy] WSS error: " + ex.GetType().Name + ": " + ex.Message);
-                if (ex.InnerException != null)
+                WebException web = cause as WebException;
+                if (cause is AuthenticationException || (web != null &&
+                    (web.Status == WebExceptionStatus.TrustFailure || web.Status == WebExceptionStatus.SecureChannelFailure)))
                 {{
-                    Console.WriteLine("[BtWssTcpProxy] Inner: " + ex.InnerException.Message);
+                    TrustFailed = true;
+                    break;
                 }}
             }}
+            if (!_cts.IsCancellationRequested)
+                Console.WriteLine("[BtWssTcpProxy] Connection failed.");
         }}
         finally
         {{
@@ -1759,6 +1854,7 @@ $Proxy = $null
 try {{
     # Write key as ASCII without BOM with LF line endings
     [System.IO.File]::WriteAllText($KeyPath, $KeyMaterial, (New-Object System.Text.ASCIIEncoding))
+    [System.IO.File]::WriteAllText($KhPath, '{relay_identity}', (New-Object System.Text.ASCIIEncoding))
     $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     & icacls.exe $KeyPath /inheritance:r /grant:r "${{Me}}:(R)" | Out-Null
 
@@ -1775,13 +1871,13 @@ try {{
         }}
 
         $Ts = Get-Date -Format 'HH:mm:ss'
-        Write-Host "[$Ts] Laczenie tunelu -> $WsUrl ..." -ForegroundColor Cyan
+        Write-Host "[$Ts] Connecting to relay..." -ForegroundColor Cyan
         $StartTick = Get-Date
 
         & $SshCmd.Source -N -i $KeyPath `
             -o BatchMode=yes `
             -o ExitOnForwardFailure=yes `
-            -o StrictHostKeyChecking=no `
+            -o StrictHostKeyChecking=yes -o HostKeyAlias=bt-jump-relay -o HostKeyAlgorithms=ssh-ed25519 `
             -o "UserKnownHostsFile=$KhPath" `
             -o ServerAliveInterval=10 `
             -o ServerAliveCountMax=2 `
@@ -1792,6 +1888,9 @@ try {{
             -p $Proxy.LocalPort `
             relay@127.0.0.1
 
+        if ($Proxy.TrustFailed) {{
+            throw 'WSS certificate verification failed. Confirm hostname and trust before reconnecting.'
+        }}
         $Elapsed = ((Get-Date) - $StartTick).TotalSeconds
         if (-not (Test-BtSlotAlive -Url $AliveUrl)) {{
             Write-Host "[X] Slot zostal zakonczony (KILL) przez operatora. Konczenie." -ForegroundColor Red
@@ -1817,16 +1916,16 @@ finally {{
     Write-Host "[OK] Wyczyszczono klucz tymczasowy." -ForegroundColor DarkGray
 }}
 """
-    return PlainTextResponse(ps_script, media_type="text/plain; charset=utf-8")
+    return PlainTextResponse(ps_script, headers={"Cache-Control": "no-store"}, media_type="text/plain; charset=utf-8")
 
 
+CLIENT_TLS = Path(__file__).with_name("client_tls.py").read_text(encoding="utf-8")
 SH_CLIENT_TEMPLATE = r"""#!/usr/bin/env bash
-# ByteTech Jump Relay - Slot: __LABEL__ (__SLOT_ID__)
+# ByteTech Jump Relay
 # Zero-dependency Linux / macOS client (ssh + curl + python3 stdlib RFC 6455 WSS proxy)
 set -u
 
 SLOT_ID='__SLOT_ID__'
-SLOT_LABEL='__LABEL_SH__'
 WS_URL='__WS_URL__'
 ALIVE_URL='__ALIVE_URL__'
 PORT_SOCKS='__PORT_SOCKS__'
@@ -1834,7 +1933,7 @@ PORT_RDP='__PORT_RDP__'
 PORT_WINRM='__PORT_WINRM__'
 PORT_SSH='__PORT_SSH__'
 
-printf '\033[36m=== ByteTech Jump Relay :: %s (%s) ===\033[0m\n' "$SLOT_LABEL" "$SLOT_ID"
+printf '\033[36m=== ByteTech Jump Relay ===\033[0m\n'
 
 for bin in ssh curl python3; do
   if ! command -v "$bin" >/dev/null 2>&1; then
@@ -1868,6 +1967,7 @@ cat <<'__BT_KEY_EOF__' > "$KEY_PATH"
 __PRIV_KEY__
 __BT_KEY_EOF__
 chmod 600 "$KEY_PATH"
+printf '%s\n' '__RELAY_IDENTITY__' > "$KH_PATH"
 
 cat <<'__BT_PROXY_EOF__' > "$PROXY_PY"
 import base64
@@ -1908,36 +2008,25 @@ def _send_frame(sock, opcode, payload):
     sock.sendall(bytes(header) + masked)
 
 
+__TLS_POLICY__
+
+
 def _open_ws(ws_url):
     parsed = urlparse(ws_url)
-    use_tls = parsed.scheme.lower() == "wss"
+    if parsed.scheme.lower() != "wss":
+        raise ValueError("Verified WSS required")
     host = parsed.hostname
-    port = parsed.port or (443 if use_tls else 80)
+    port = parsed.port or 443
     path = parsed.path or "/"
     if parsed.query:
         path = path + "?" + parsed.query
 
-    def connect_raw():
-        return socket.create_connection((host, port), timeout=15)
-
-    if use_tls:
-        ctx = ssl.create_default_context()
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        raw = connect_raw()
-        try:
-            sock = ctx.wrap_socket(raw, server_hostname=host)
-        except ssl.SSLCertVerificationError:
-            raw.close()
-            ctx_insecure = ssl._create_unverified_context()
-            ctx_insecure.minimum_version = ssl.TLSVersion.TLSv1_2
-            raw2 = connect_raw()
-            sock = ctx_insecure.wrap_socket(raw2, server_hostname=host)
-    else:
-        sock = connect_raw()
+    raw = socket.create_connection((host, port), timeout=15)
+    sock = verified_tls(raw, host)
 
     sock.settimeout(15)
     key = base64.b64encode(os.urandom(16)).decode("ascii")
-    host_hdr = host if (use_tls and port == 443) or (not use_tls and port == 80) else f"{host}:{port}"
+    host_hdr = parsed.netloc
     req = (
         f"GET {path} HTTP/1.1\r\n"
         f"Host: {host_hdr}\r\n"
@@ -2025,8 +2114,13 @@ def main():
     ws_url = sys.argv[1]
     try:
         sock, buf = _open_ws(ws_url)
-    except Exception as exc:
-        sys.stderr.write(f"[ws_proxy] connect failed: {exc}\n")
+    except ssl.SSLError:
+        with open(__file__ + ".tls-failed", "w", encoding="ascii"):
+            pass
+        sys.stderr.write("[ws_proxy] TLS verification failed. Check certificate and hostname.\n")
+        sys.exit(1)
+    except Exception:
+        sys.stderr.write("[ws_proxy] connection failed.\n")
         sys.exit(1)
 
     try:
@@ -2068,8 +2162,13 @@ if __name__ == "__main__":
 __BT_PROXY_EOF__
 
 slot_alive() {
-  local code
-  code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 8 "$ALIVE_URL" 2>/dev/null || echo '000')"
+  local code status=0
+  code="$(curl -q -s --proto '=https' --tlsv1.2 -o /dev/null -w '%{http_code}' --max-time 8 "$ALIVE_URL" 2>/dev/null)" || status=$?
+  case "$status" in
+    51|58|60|77|82|83|90|91)
+      printf '%s\n' 'TLS verification failed. Check hostname and certificate authority.' >&2
+      exit 1 ;;
+  esac
   if [ "$code" = "401" ]; then
     return 1
   fi
@@ -2088,13 +2187,13 @@ while true; do
   fi
 
   TS="$(date '+%H:%M:%S')"
-  printf '\033[36m[%s] Connecting tunnel -> %s ...\033[0m\n' "$TS" "$WS_URL"
+  printf '\033[36m[%s] Connecting to relay...\033[0m\n' "$TS"
   START_TS="$(date +%s)"
 
   ssh -N -i "$KEY_PATH" \
     -o BatchMode=yes \
     -o ExitOnForwardFailure=yes \
-    -o StrictHostKeyChecking=no \
+    -o StrictHostKeyChecking=yes -o HostKeyAlias=bt-jump-relay -o HostKeyAlgorithms=ssh-ed25519 \
     -o "UserKnownHostsFile=$KH_PATH" \
     -o ServerAliveInterval=10 \
     -o ServerAliveCountMax=2 \
@@ -2105,6 +2204,10 @@ while true; do
     -R "0.0.0.0:${PORT_SSH}:127.0.0.1:22" \
     relay@127.0.0.1
 
+  if [ -f "$PROXY_PY.tls-failed" ]; then
+    printf '%s\n' 'WSS trust check failed. Stopping.' >&2
+    exit 1
+  fi
   END_TS="$(date +%s)"
   ELAPSED="$((END_TS - START_TS))"
 
@@ -2128,41 +2231,38 @@ done
 
 @app.get("/sh/{token}", response_class=PlainTextResponse)
 async def api_slot_sh_script(token: str, request: Request) -> PlainTextResponse:
-    slot = _find_slot_by_token(token)
-    if not slot or slot.get("status") == "revoked":
-        return PlainTextResponse(
-            "printf '\\033[31m[ByteTech Jump Relay] Slot revoked (KILL) or invalid token.\\033[0m\\n' >&2\nexit 1\n",
-            status_code=401,
-        )
-
-    base_url = _public_base_url(request)
+    slot = _download_slot(token, request)
+    base_url = _client_origin()
     parsed = urlparse(base_url)
-    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_scheme = "wss"
+    relay_identity = _relay_host_key()
     ws_url = f"{ws_scheme}://{parsed.netloc}/ws/{slot['id']}?token={slot['token']}"
     alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
     ports = slot["ports"]
     sid = slot["id"]
-    raw_label = slot.get("label") or f"Slot {slot['slot_index'] + 1}"
-    label_sh = raw_label.replace("'", "'\"'\"'")
     priv_key = slot["private_key"].replace("\r\n", "\n").rstrip()
 
     script = (
-        SH_CLIENT_TEMPLATE.replace("__LABEL_SH__", label_sh)
-        .replace("__LABEL__", raw_label.replace("\n", " "))
-        .replace("__SLOT_ID__", sid)
+        SH_CLIENT_TEMPLATE.replace("__SLOT_ID__", sid)
+        .replace("__TLS_POLICY__", CLIENT_TLS)
         .replace("__WS_URL__", ws_url)
         .replace("__ALIVE_URL__", alive_url)
         .replace("__PORT_SOCKS__", str(ports["socks"]))
         .replace("__PORT_RDP__", str(ports["rdp"]))
         .replace("__PORT_WINRM__", str(ports["winrm"]))
         .replace("__PORT_SSH__", str(ports["ssh"]))
+        .replace("__RELAY_IDENTITY__", relay_identity)
         .replace("__PRIV_KEY__", priv_key)
     )
-    return PlainTextResponse(script, media_type="text/plain; charset=utf-8")
+    return PlainTextResponse(script, headers={"Cache-Control": "no-store"}, media_type="text/plain; charset=utf-8")
 
 
 @app.websocket("/ws/{slot_id}")
 async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
+    # A native slot uses its own token. It is not a browser session.
+    if websocket.headers.getlist("origin") or websites.is_site(websocket.url.hostname or ""):
+        await websocket.close(code=4403, reason="Native connection required")
+        return
     token = websocket.query_params.get("token", "")
     slot = STATE.slots.get(slot_id)
     if (
@@ -2189,7 +2289,7 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
     rt.client_ip = _client_ip_from_ws(websocket)
     rt.connected_since = time.time()
     rt.last_seen = rt.connected_since
-    logger.info("WS bridge opened for slot %s from %s", slot_id, rt.client_ip)
+    _event("bridge", "opened")
 
     s_reader: Optional[asyncio.StreamReader] = None
     s_writer: Optional[asyncio.StreamWriter] = None
@@ -2231,8 +2331,8 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
         await asyncio.gather(*pending, return_exceptions=True)
     except WebSocketDisconnect:
         pass
-    except Exception as exc:
-        logger.info("WS bridge error for slot %s: %s", slot_id, exc)
+    except Exception:
+        _event("bridge", "failed", logging.WARNING)
     finally:
         if websocket in rt.websockets:
             rt.websockets.remove(websocket)
@@ -2249,7 +2349,7 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
             await websocket.close()
         except Exception:
             pass
-        logger.info("WS bridge closed for slot %s", slot_id)
+        _event("bridge", "closed")
 
 
 @app.websocket("/ws/terminal/{fwd_id}")
@@ -2266,6 +2366,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
     proto = fwd.get("proto", "ssh")
     local_port = int(fwd["local_port"])
     target_host = fwd.get("target_host", "host")
+    revision = fwd.get("revision", 0)
 
     english = websocket.query_params.get("lang") == "en"
     await websocket.accept()
@@ -2276,6 +2377,9 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         await websocket.close(code=4000, reason="Invalid handshake")
         return
 
+    if STATE.forwards.get(fwd_id) is not fwd or revision != fwd.get("revision", 0):
+        await websocket.close(code=4409, reason="Destination changed")
+        return
     cols = max(20, min(300, int(init.get("cols") or 120)))
     rows = max(10, min(120, int(init.get("rows") or 32)))
     username = (init.get("username") or fwd.get("username") or "").strip()
@@ -2287,23 +2391,30 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         return
 
     if proto == "ssh":
+        pin = host_trust.current(fwd)
+
         def _connect_ssh() -> Tuple[paramiko.SSHClient, paramiko.Channel]:
+            policy = host_trust.PinnedHost(pin)
             client = paramiko.SSHClient()
-            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            client.connect(
-                hostname="127.0.0.1",
-                port=local_port,
-                username=username,
-                password=password,
-                look_for_keys=False,
-                allow_agent=False,
-                timeout=10,
-                banner_timeout=10,
-                auth_timeout=10,
-            )
-            chan = client.invoke_shell(term="xterm-256color", width=cols, height=rows)
-            chan.settimeout(0.05)
-            return client, chan
+            try:
+                client.set_missing_host_key_policy(policy)
+                client.connect(
+                    hostname="127.0.0.1",
+                    port=local_port,
+                    username=username,
+                    password=password,
+                    look_for_keys=False,
+                    allow_agent=False,
+                    timeout=10,
+                    banner_timeout=10,
+                    auth_timeout=10,
+                )
+                chan = client.invoke_shell(term="xterm-256color", width=cols, height=rows)
+                chan.settimeout(0.05)
+                return client, chan
+            except Exception:
+                client.close()
+                raise
 
         ssh_client: Optional[paramiko.SSHClient] = None
         ssh_chan: Optional[paramiko.Channel] = None
@@ -2356,14 +2467,14 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
                 stop_evt.set()
 
             await asyncio.gather(pump_ssh_to_ws(), pump_ws_to_ssh(), return_exceptions=True)
-        except Exception as exc:
+        except host_trust.UntrustedHost:
+            message = ("SSH host key missing or changed. Verify the fingerprint in Edit."
+                       if english else "Brak klucza SSH lub klucz uległ zmianie. Sprawdź odcisk w edycji hosta.")
+            await websocket.send_text(json.dumps({"type": "out", "data": message + "\r\n"}))
+        except Exception:
             try:
-                await websocket.send_text(
-                    json.dumps({"type": "status", "data": "Błąd"})
-                )
-                await websocket.send_text(
-                    json.dumps({"type": "out", "data": (f"\r\n[SSH ERROR] {exc}\r\n" if english else f"\r\n[BŁĄD SSH] {exc}\r\n")})
-                )
+                await websocket.send_text(json.dumps({"type": "status", "data": "Error" if english else "Błąd"}))
+                await websocket.send_text(_terminal_error("ssh", english))
             except Exception:
                 pass
         finally:
@@ -2385,29 +2496,28 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
 
     if proto == "winrm":
         endpoint = f"http://127.0.0.1:{local_port}/wsman"
+        session: Optional[winrm.Session] = None
 
-        def _connect_winrm() -> Tuple[winrm.Session, str, str]:
-            last_err: Optional[Exception] = None
-            for transport in ("ntlm", "basic"):
-                try:
-                    s = winrm.Session(endpoint, auth=(username, password), transport=transport)
-                    r = s.run_cmd("hostname")
-                    if r.status_code == 0 or (r.std_out and r.std_out.strip()):
-                        host_out = r.std_out.decode("utf-8", errors="replace").strip() or target_host
-                        return s, transport, host_out
-                    last_err = RuntimeError(
-                        r.std_err.decode("utf-8", errors="replace").strip() or f"exit {r.status_code}"
-                    )
-                except Exception as exc:
-                    last_err = exc
-            raise RuntimeError(str(last_err or "Nie udało się połączyć przez WinRM"))
+        def _connect_winrm() -> Tuple[winrm.Session, str]:
+            client = winrm.Session(endpoint, auth=(username, password), transport="ntlm",
+                                   message_encryption="always")
+            try:
+                result = client.run_cmd("hostname")
+                if result.status_code != 0:
+                    raise RuntimeError("WinRM session setup failed")
+                name = result.std_out.decode("utf-8", errors="replace").strip()
+                return client, name or target_host
+            except Exception:
+                client.protocol.transport.close_session()
+                raise
 
         try:
             await websocket.send_text(
                 json.dumps({"type": "status", "data": f"Łączenie WinRM z {target_host}..."})
             )
-            session, used_transport, host_out = await asyncio.to_thread(_connect_winrm)
-            await websocket.send_text(json.dumps({"type": "status", "data": f"Połączono ({used_transport.upper()})"}))
+            session, host_out = await asyncio.to_thread(_connect_winrm)
+            used_transport = "ntlm"
+            await websocket.send_text(json.dumps({"type": "status", "data": "Połączono (NTLM)"}))
             prompt = f"\r\nPS {host_out}> "
             await websocket.send_text(
                 json.dumps(
@@ -2437,22 +2547,23 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
                             chunk += "\r\n"
                         if chunk:
                             await websocket.send_text(json.dumps({"type": "out", "data": chunk}))
-                    except Exception as exc:
-                        await websocket.send_text(
-                            json.dumps({"type": "out", "data": (f"\x1b[31m[ERROR] {exc}\x1b[0m\r\n" if english else f"\x1b[31m[BŁĄD] {exc}\x1b[0m\r\n")})
-                        )
+                    except Exception:
+                        await websocket.send_text(_terminal_error("winrm_command", english))
                 await websocket.send_text(json.dumps({"type": "out", "data": f"PS {host_out}> "}))
         except WebSocketDisconnect:
             pass
-        except Exception as exc:
+        except Exception:
             try:
-                await websocket.send_text(json.dumps({"type": "status", "data": "Błąd"}))
-                await websocket.send_text(
-                    json.dumps({"type": "out", "data": (f"\r\n[WinRM ERROR] {exc}\r\n" if english else f"\r\n[BŁĄD WinRM] {exc}\r\n")})
-                )
+                await websocket.send_text(json.dumps({"type": "status", "data": "Error" if english else "Błąd"}))
+                note = ("WinRM requires NTLM and message encryption."
+                        if english else "WinRM wymaga NTLM i szyfrowania wiadomości.")
+                await websocket.send_text(json.dumps({"type": "out", "data": note + "\r\n"}))
+                await websocket.send_text(_terminal_error("winrm", english))
             except Exception:
                 pass
         finally:
+            if session is not None:
+                await asyncio.to_thread(session.protocol.transport.close_session)
             try:
                 await websocket.close()
             except Exception:
@@ -2465,75 +2576,44 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
     await websocket.close()
 
 
-_HOP_HEADERS = {
-    "content-encoding",
-    "transfer-encoding",
-    "connection",
-    "content-length",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "te",
-    "trailers",
-    "upgrade",
-}
+def _view_owner(request: Request) -> str:
+    # Only called after session authentication. Keep the signed cookie out of the web view.
+    session = SERIALIZER.loads(request.cookies[SESSION_COOKIE], max_age=SESSION_MAX_AGE)
+    return str(session["ts"])
 
 
-async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Response:
-    _require_auth(request)
-    fwd = STATE.forwards.get(fwd_id)
-    if not fwd:
-        raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
-    rt = STATE.fwd_rt.setdefault(fwd_id, ForwardRuntime())
-    proto = fwd.get("proto", "http")
-    if proto not in ("http", "https"):
-        raise HTTPException(status_code=400, detail="Proxy HTTP obsługuje tylko forwardy HTTP/HTTPS.")
-    local_port = int(fwd["local_port"])
-    qs = f"?{request.url.query}" if request.url.query else ""
-    url = f"{proto}://127.0.0.1:{local_port}/{path}{qs}"
+def _web_target(forward: Optional[dict]) -> bool:
+    return bool(forward and forward["proto"] in {"http", "https"} and
+                STATE.slots.get(forward["slot_id"], {}).get("status") not in {None, "revoked"})
 
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "accept-encoding", "connection", "cookie")
-    }
-    # Keep the management session on the relay, never on a forwarded host.
-    cookies = {k: v for k, v in request.cookies.items() if k != SESSION_COOKIE}
-    username = (fwd.get("username") or "").strip()
-    if username and rt.password and "authorization" not in {k.lower() for k in headers}:
-        b64 = base64.b64encode(f"{username}:{rt.password}".encode("utf-8")).decode("ascii")
-        headers["Authorization"] = f"Basic {b64}"
 
-    body = await request.body()
+async def _serve_website(request: Request) -> Response:
+    view = WEB_VIEWS.get(request)
+    if view is None:
+        return Response("Open this site again from the dashboard.", status_code=410)
+    forward = STATE.forwards.get(view.forward_id)
+    if not _web_target(forward) or forward.get("revision", 0) != view.revision:
+        return Response(status_code=410)
+    reply = view.authorize(request)
+    if reply is not None:
+        return reply
+    if request.method not in {"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"}:
+        return Response(status_code=405)
+    raw = request.scope.get("raw_path") or quote(request.url.path).encode("ascii")
+    query = request.scope.get("query_string", b"")
+    path = raw + (b"?" + query if query else b"")
     try:
-        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=20.0,
-                                     cookies=cookies) as client:
-            resp = await client.request(
-                method=request.method,
-                url=url,
-                headers=headers,
-                content=body if body else None,
-            )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Błąd połączenia z usługą docelową: {exc}")
-
-    out_headers: Dict[str, str] = {}
-    for k, v in resp.headers.items():
-        lk = k.lower()
-        if lk in _HOP_HEADERS or lk == "content-encoding":  # httpx already decoded resp.content
-            continue
-        if lk == "location" and v.startswith("/"):
-            v = f"/proxy/{fwd_id}{v}"
-        out_headers[k] = v
-
-    return Response(content=resp.content, status_code=resp.status_code, headers=out_headers)
+        runtime = STATE.fwd_rt[view.forward_id]
+        return await view.website.fetch(forward.copy(), runtime.password, request, path)
+    except Exception:
+        return JSONResponse({"detail": _error_detail("open_website")}, status_code=502)
 
 
-@app.api_route("/proxy/{fwd_id}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
-async def api_http_proxy_root(fwd_id: str, request: Request) -> Response:
-    return await _handle_http_proxy(fwd_id, "", request)
-
-
-@app.api_route("/proxy/{fwd_id}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
-async def api_http_proxy_path(fwd_id: str, path: str, request: Request) -> Response:
-    return await _handle_http_proxy(fwd_id, path, request)
+@app.get("/proxy/{fwd_id}")
+@app.get("/proxy/{fwd_id}/{path:path}")
+async def open_website(fwd_id: str, request: Request, path: str = "") -> Response:
+    _require_auth(request)
+    forward = STATE.forwards.get(fwd_id)
+    if not _web_target(forward):
+        raise HTTPException(404, "website_unavailable")
+    return WEB_VIEWS.start(request, forward, _client_origin(), _view_owner(request), path)

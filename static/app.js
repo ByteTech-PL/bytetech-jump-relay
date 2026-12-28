@@ -198,6 +198,15 @@
     }
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
+      const reference = data.detail?.reference;
+      if (/^[0-9a-f]{12}$/.test(reference)) {
+        const label = data.detail.code === "profile_failed"
+          ? t("Nie udało się przywrócić profilu. Sprawdź porty. Numer ", "Could not restore the profile. Check ports. Reference ")
+          : t("Błąd operacji. Numer zgłoszenia ", "Operation failed. Reference ");
+        const error = new Error(label + reference);
+        error.reference = reference;
+        throw error;
+      }
       const detail = typeof data.detail === "string" ? data.detail : "";
       if (url.startsWith("/api/profiles/") || options.method === "PATCH") throw new Error(detail);
       if (resp.status === 401) throw new Error(t("Nieprawidłowe hasło.", "Incorrect password."));
@@ -224,9 +233,14 @@
     kpiFwdPorts.textContent = st.forward_port_range;
     kpiUptime.textContent = formatDuration(st.uptime_sec);
 
-    currentCfUrl = st.cloudflared_url || "";
+    currentCfUrl = st.configured_origin || st.cloudflared_url || "";
     cfDot.className = "dot";
-    if (!st.cloudflared_enabled) {
+    if (st.configured_origin) {
+      cfStatusText.textContent = t("Własny adres HTTPS", "Custom HTTPS address");
+      cfUrlEl.textContent = st.configured_origin;
+      btnCopyCf.disabled = false;
+      kpiCfState.textContent = t("Ustawiono adres HTTPS", "HTTPS address configured");
+    } else if (!st.cloudflared_enabled) {
       cfStatusText.textContent = t("Tylko lokalnie", "Local only");
       cfUrlEl.textContent = st.public_url || "—";
       btnCopyCf.disabled = !st.public_url;
@@ -242,7 +256,9 @@
       cfStatusText.textContent = `CF: ${st.cloudflared_status}`;
       cfUrlEl.textContent = t("Inicjalizacja…", "Initializing…");
       btnCopyCf.disabled = true;
-      kpiCfState.textContent = st.cloudflared_error ? t("CF ponawia…", "CF retrying…") : t("CF startuje…", "CF starting…");
+      kpiCfState.textContent = st.cloudflared_error
+        ? t("Ponawianie. Numer ", "Retrying. Reference ") + st.cloudflared_error
+        : t("CF startuje…", "CF starting…");
     }
   }
 
@@ -320,14 +336,16 @@
         const cmdHtml =
           s.status === "revoked"
             ? `<div class="cmd-box"><code class="muted">${t("Slot unieważniony (KILL) — klucz i token zostały cofnięte.", "Slot ended. The key and token have been revoked.")}</code></div>`
-            : `<div class="cmd-wrap">
+            : !activeCmd
+              ? `<div class="cmd-box"><code class="muted">${t("Pobranie klienta wymaga adresu HTTPS. Sprawdź tunel lub konfigurację.", "Client downloads require HTTPS. Check your tunnel or configuration.")}</code></div>`
+              : `<div class="cmd-wrap">
                  <div class="os-tabs" role="group" aria-label="System operacyjny klienta">
                    <button type="button" class="os-tab ${selectedOs === "win" ? "os-tab--active" : ""}" data-os="win" aria-pressed="${selectedOs === "win"}">Windows (PS)</button>
                    <button type="button" class="os-tab ${selectedOs === "unix" ? "os-tab--active" : ""}" data-os="unix" aria-pressed="${selectedOs === "unix"}">Linux / macOS</button>
                  </div>
                  <div class="cmd-box">
                    <code>${escHtml(activeCmd)}</code>
-                   <button type="button" class="btn btn-primary btn-xs" data-copy-cmd="${escHtml(s.id)}">${copyLabel}</button>
+                   <button type="button" class="btn btn-primary btn-xs" data-copy-cmd="${escHtml(s.id)}" title="${t("Ważne przez 5 minut", "Valid for 5 minutes")}">${copyLabel}</button>
                  </div>
                </div>`;
 
@@ -369,6 +387,7 @@
   function forwardError(text) {
     if (text === "Slot nieaktywny") return t(text, "Inactive slot");
     if (text === "Timeout — brak odpowiedzi") return t(text, "Timeout — no response");
+    if (/^Connection failed \[[0-9a-f]{12}\]$/.test(text)) return t("Błąd połączenia ", "Connection failed ") + text.slice(-14);
     return text;
   }
 
@@ -583,7 +602,8 @@
       renderForwards(fw.forwards || []);
     } catch (err) {
       if (revision === refreshRevision && err.message !== "Unauthorized") {
-        el("kpi-poll-state").textContent = t("Dane nieaktualne", "Data out of date");
+        el("kpi-poll-state").textContent = t("Dane nieaktualne", "Data out of date") +
+          (err.reference ? " · " + err.reference : "");
       }
     }
   }
@@ -608,8 +628,13 @@
   btnLogout.addEventListener("click", async () => {
     try {
       await apiFetch("/api/logout", { method: "POST" });
-    } catch {}
-    showLogin();
+      showLogin();
+    } catch (error) {
+      if (error.message !== "Unauthorized") {
+        showToast(t("Wylogowanie nie powiodło się.", "Sign-out failed.") +
+          (error.reference ? " " + error.reference : ""), true);
+      }
+    }
   });
 
   btnCopyCf.addEventListener("click", () => {
@@ -851,14 +876,18 @@
   // Boot
   (async () => {
     try {
-      const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => r.json());
+      const me = await apiFetch("/api/me");
       if (me && me.authenticated) {
         showApp();
       } else {
         showLogin();
       }
-    } catch {
+    } catch (error) {
       showLogin();
+      if (error.reference) {
+        loginError.textContent = error.message;
+        loginError.hidden = false;
+      }
     }
   })();
 })();

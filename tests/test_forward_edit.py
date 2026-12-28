@@ -7,7 +7,7 @@ import secrets
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from fastapi import HTTPException
@@ -45,6 +45,98 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
             return {"type": "http.request", "body": json.dumps(args).encode()}
         req = Request({"type": "http", "headers": [(b"content-type", b"application/json")]}, receive)
         return await self.app.api_edit_forward(self.fid, req)
+
+    async def test_winrm_uses_one_encrypted_method_even_on_failure(self):
+        await self.update(revision=0, active=1)
+        for failed in (True, False):
+            ws = AsyncMock()
+            ws.query_params = {"lang": "en"}
+            ws.receive_text.side_effect = ["{}", self.app.WebSocketDisconnect()]
+            with patch.object(self.app, "_is_ws_authenticated", return_value=True), \
+                    patch.object(self.app.winrm, "Session") as factory:
+                session = factory.return_value
+                if failed:
+                    session.run_cmd.side_effect = OSError("private fixture")
+                else:
+                    session.run_cmd.return_value = Mock(status_code=0, std_out=b"sample")
+                await self.app.ws_terminal(ws, self.fid)
+                self.assertEqual(factory.call_count, 1)
+                self.assertEqual(factory.call_args.kwargs["transport"], "ntlm")
+                self.assertEqual(factory.call_args.kwargs["message_encryption"], "always")
+                session.protocol.transport.close_session.assert_called_once()
+                events = [json.loads(c.args[0])["data"] for c in ws.send_text.call_args_list]
+                self.assertTrue(any("NTLM" in event for event in events))
+                self.assertFalse(any("private fixture" in event for event in events))
+                self.assertEqual(any("Reference" in event for event in events), failed)
+
+    async def test_host_trust_stays_local_to_one_destination(self):
+        pin = "SHA256:" + "A" * 43
+        replacement = "SHA256:" + "B" * 42 + "E"
+        for invalid in ("not-a-pin", "SHA256:" + "A" * 42 + "B"):
+            with self.assertRaises(HTTPException):
+                await self.update(revision=0, ssh_fingerprint=invalid)
+        await self.update(revision=0, ssh_fingerprint=pin)
+        trust = self.app.host_trust
+        self.assertEqual(trust.current(self.fwd), pin)
+        self.assertNotIn(pin, self.app._profile_snapshot().model_dump_json())
+        reloaded = self.app.RelayState()
+        reloaded.load()
+        self.assertEqual(trust.current(reloaded.forwards[self.fid]), pin)
+        await self.update(revision=1, active=1)
+        self.assertEqual(trust.current(self.fwd), "")
+        await self.update(revision=2, active=2)
+        self.assertEqual(trust.current(self.fwd), pin)
+        await self.update(revision=3, ssh_fingerprint=replacement)
+        self.assertEqual(trust.current(self.fwd), replacement)
+        with self.assertRaises(HTTPException):
+            await self.update(revision=4, target_host="other.invalid", clear_password=True,
+                              ssh_fingerprint=pin)
+        await self.update(revision=4, target_host="other.invalid", clear_password=True)
+        self.assertEqual(trust.current(self.fwd), "")
+        await self.update(revision=5, ssh_fingerprint=pin)
+        await self.update(revision=6, ssh_fingerprint="")
+        self.assertEqual(trust.current(self.fwd), "")
+
+    async def test_ssh_trust_does_not_move_with_port_or_slot(self):
+        pin = "SHA256:" + "A" * 43
+        await self.update(revision=0, ssh_fingerprint=pin)
+        services = profiles.services_for(self.fwd).model_dump()
+        services["services"][2]["port"] = 2223
+        await self.update(revision=1, service_list=services)
+        self.assertEqual(self.fwd["ssh_pins"], {})
+        await self.update(revision=2, ssh_fingerprint=pin)
+        other = "0022bbcc"
+        self.app.STATE.slots[other] = dict(id=other, label="Other", status="waiting", slot_index=1)
+        await self.update(revision=3, slot_id=other, clear_password=True)
+        self.assertEqual(self.fwd["ssh_pins"], {})
+
+    async def test_ssh_verification_precedes_authentication(self):
+        pin = "SHA256:" + "A" * 43
+        async def open_console(offered):
+            ws = AsyncMock()
+            ws.query_params = {"lang": "en"}
+            ws.receive_text.return_value = "{}"
+            with patch.object(self.app, "_is_ws_authenticated", return_value=True), \
+                    patch.object(self.app.paramiko, "SSHClient") as factory:
+                client = factory.return_value
+                authenticated = Mock()
+
+                def connect(**options):
+                    policy = client.set_missing_host_key_policy.call_args.args[0]
+                    policy.missing_host_key(client, "local.invalid", Mock(fingerprint=offered))
+                    authenticated()
+                    raise OSError("fixture stopped after host verification")
+
+                client.connect.side_effect = connect
+                await self.app.ws_terminal(ws, self.fid)
+                if factory.called:
+                    client.close.assert_called_once()
+                return factory.called, authenticated.called
+
+        self.assertEqual(await open_console(pin), (False, False))
+        await self.update(revision=0, ssh_fingerprint=pin)
+        self.assertEqual(await open_console("SHA256:" + "B" * 42 + "E"), (True, False))
+        self.assertEqual(await open_console(pin), (True, True))
 
     async def test_password_lifecycle_and_port(self):
         new = secrets.token_urlsafe(18)
@@ -120,19 +212,60 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
     async def test_proxy_web_link(self):
         await self.update(revision=0, active=4)
         req = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"x=1",
-                       "headers": [(b"cookie", b"bt_relay_session=private; site=ok")]},
+                       "headers": [(b"cookie", b"bt_relay_session=private; site=unrelated"),
+                                   (b"authorization", b"unrelated"), (b"x-private", b"unrelated"),
+                                   (b"referer", b"https://panel.invalid/")]},
                       AsyncMock(return_value={"type": "http.request", "body": b""}))
+        first = self.app.websites.Website()
+        second = self.app.websites.Website()
+        received = []
 
         def website(request):
             self.assertEqual(str(request.url), "https://127.0.0.1:14032/?x=1")
-            self.assertEqual(request.headers["cookie"], "site=ok")
-            return httpx.Response(200, content=gzip.compress(b"hello"), headers={"content-encoding": "gzip"})
+            self.assertEqual(request.headers["host"], "test.invalid")
+            self.assertEqual(request.extensions["sni_hostname"], "test.invalid")
+            for name in ("authorization", "x-private", "referer"):
+                self.assertNotIn(name, request.headers)
+            received.append(request.headers.get("cookie"))
+            return httpx.Response(200, content=gzip.compress(b"hello"),
+                                  headers={"content-encoding": "gzip", "set-cookie": "site=one; Path=/",
+                                           "access-control-allow-origin": "*", "x-private": "not-shared"})
 
         client = httpx.AsyncClient
         with patch.object(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(website), **kw)):
-            response = await self.app.api_http_proxy_path(self.fid, "", req)
-        self.assertEqual(response.body, b"hello")
-        self.assertNotIn("content-encoding", response.headers)
+            for view in (first, first, second):
+                response = await view.fetch(self.fwd, "", req, b"/?x=1")
+                self.assertEqual(response.body, b"hello")
+                for name in ("content-encoding", "set-cookie", "access-control-allow-origin", "x-private"):
+                    self.assertNotIn(name, response.headers)
+        self.assertEqual(received, [None, "site=one", None])
+
+    async def test_web_auth_is_scoped_to_https_and_redirects_stay_on_target(self):
+        site = self.app.websites.Website()
+        req = Request({"type": "http", "method": "GET", "headers": []},
+                      AsyncMock(return_value={"type": "http.request", "body": b""}))
+        seen = []
+
+        def website(request):
+            seen.append("authorization" in request.headers)
+            if len(seen) == 3:
+                return httpx.Response(304, headers={"etag": "same-version"})
+            location = "/local?p=1" if len(seen) == 1 else "https://elsewhere.invalid/"
+            return httpx.Response(302, headers={"location": location})
+
+        client = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(website), **kw)):
+            await self.update(revision=0, active=3)
+            one = await site.fetch(self.fwd, self.runtime.password, req, b"/")
+            self.assertEqual(one.headers["location"], "/local?p=1")
+            await self.update(revision=1, active=4)
+            two = await self.app.websites.Website().fetch(self.fwd, self.runtime.password, req, b"/")
+            self.assertEqual(two.status_code, 502)
+            self.assertNotIn("location", two.headers)
+            unchanged = await self.app.websites.Website().fetch(self.fwd, "", req, b"/")
+            self.assertEqual(unchanged.status_code, 304)
+            self.assertEqual(unchanged.headers["etag"], "same-version")
+        self.assertEqual(seen, [False, True, False])
 
     async def test_switch_while_initial_measurement_pending(self):
         app = self.app

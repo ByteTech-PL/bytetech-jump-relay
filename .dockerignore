@@ -2,6 +2,9 @@
 !Dockerfile
 !app.py
 !profiles.py
+!host_trust.py
+!websites.py
+!client_tls.py
 !static/
 !static/**
 !entrypoint.sh
