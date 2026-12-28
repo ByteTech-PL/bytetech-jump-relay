@@ -18,4 +18,4 @@ for (const {host_ip, protocol, published, target} of service.ports) {
   expected.delete(Number(published));
 }
 assert.equal(expected.size, 0);
-console.log("Dedicated bridge and loopback port map OK");
+process.stdout.write("Dedicated bridge and loopback port map OK\n");

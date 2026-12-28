@@ -4,15 +4,15 @@
 
 A self-contained, **multi-arch (`linux/amd64` & `linux/arm64`)** Docker container for fast, resilient **reverse SSH tunneling** from remote **Windows, Linux, and macOS** hosts behind NAT, nested RDP, or strict firewalls — **no Cloudflare account, no API keys, and zero third-party binaries on the target machine**.
 
-Version **2.4.2** includes an authenticated Web UI with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
+Version **2.5.0** includes an authenticated Web UI with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
 
-- **Docker Hub:** `szqub/bytetech-jump-relay:2.4.2` *(multi-arch: `linux/amd64`, `linux/arm64`; legacy alias: `szqub/reverse-ssh-relay-cf:latest`)*
+- [Published Docker Hub tags](https://hub.docker.com/r/szqub/bytetech-jump-relay/tags) for `linux/amd64` and `linux/arm64`
 - **Web UI:** `http://127.0.0.1:8090` and ephemeral HTTPS `https://<random>.trycloudflare.com`
 - **Repository:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
 
-## Session profiles and footer in 2.4.2
+## Session profiles
 
 - Select **PL** or **EN** at sign-in or in the dashboard header. The browser remembers the selection.
 - Open **Profiles → Save and export**. Confirm the operator password and choose a different, long profile passphrase (at least 12 characters). **Save locally** stores an encrypted copy in this browser at the current panel address. **Export .btjr** downloads a portable file. Saved copies can be downloaded or deleted later.
@@ -77,14 +77,20 @@ Local Ports on Your Host (127.0.0.1 only)
 ## 2. Quick Start
 
 ### Option A — `docker compose` (recommended)
+
+Run from the repository root. Export your profile before upgrading.
+
 ```powershell
-docker compose pull
-docker compose up -d
+docker compose up -d --build
 docker compose ps
 ```
-*(To build locally from source: `docker compose up -d --build`.)*
+
+If the image tag in Compose is published, you can use `docker compose pull` and `docker compose up -d --no-build` to skip the build.
 
 ### Option B — `docker run`
+
+Use a published 2.5.0 image or build it locally with `docker compose build`. To use your own settings, include `--env-file .env` in `docker run`.
+
 ```powershell
 docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 jump-relay-only
 docker run -d --name bytetech-jump-relay `
@@ -94,7 +100,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:2.4.2
+  szqub/bytetech-jump-relay:2.5.0
 
 docker ps --filter name=bytetech-jump-relay
 ```
