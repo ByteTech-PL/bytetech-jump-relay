@@ -377,7 +377,23 @@ def _is_authenticated(request: Request) -> bool:
         return False
 
 
+def _operator_origin(connection: Request | WebSocket) -> bool:
+    # Validate the browser's complete origin against the actual URL as seen
+    # after trusted proxy handling. Do not derive trust from forwarded host names.
+    scheme = {"ws": "http", "wss": "https"}.get(connection.url.scheme, connection.url.scheme)
+    expected = f"{scheme}://{connection.url.netloc}".lower()
+    if connection.headers.getlist("origin") != [expected]:
+        return False
+    if connection.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        return False
+    if connection.url.hostname in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    return expected == _client_origin() and not websites.is_site(connection.url.hostname or "")
+
+
 def _is_ws_authenticated(ws: WebSocket) -> bool:
+    if not _operator_origin(ws):
+        return False
     cookie = ws.cookies.get(SESSION_COOKIE)
     if not cookie:
         return False
@@ -878,6 +894,8 @@ async def operator_errors(request: Request, call_next):
     try:
         if websites.is_site(request.url.hostname or ""):
             return await _serve_website(request)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not _operator_origin(request):
+            return JSONResponse({"detail": "invalid_origin"}, status_code=403)
         return await call_next(request)
     except Exception:
         return JSONResponse({"detail": _error_detail("request")}, status_code=500)
@@ -941,15 +959,12 @@ async def api_login(body: LoginBody, request: Request) -> JSONResponse:
         raise HTTPException(status_code=401, detail="Nieprawidlowe haslo.")
     token = SERIALIZER.dumps({"auth": True, "ts": time.time()})
     resp = JSONResponse({"ok": True})
-    is_https = (
-        request.headers.get("x-forwarded-proto", "").lower() == "https"
-        or request.url.scheme == "https"
-    )
+    is_https = request.url.scheme == "https"
     resp.set_cookie(
         key=SESSION_COOKIE,
         value=token,
         httponly=True,
-        samesite="lax",
+        samesite="strict",
         secure=is_https,
         max_age=SESSION_MAX_AGE,
         path="/",
@@ -2229,6 +2244,10 @@ async def api_slot_sh_script(token: str, request: Request) -> PlainTextResponse:
 
 @app.websocket("/ws/{slot_id}")
 async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
+    # A native slot uses its own token. It is not a browser session.
+    if websocket.headers.getlist("origin") or websites.is_site(websocket.url.hostname or ""):
+        await websocket.close(code=4403, reason="Native connection required")
+        return
     token = websocket.query_params.get("token", "")
     slot = STATE.slots.get(slot_id)
     if (

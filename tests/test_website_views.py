@@ -87,6 +87,43 @@ class WebsiteTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get(link)
         self.assertIn("secure", response.headers["set-cookie"].lower())
 
+    async def test_only_the_operator_origin_can_change_state(self):
+        for origin in ("", "null", "http://127.0.0.1:8091", "https://127.0.0.1:8090",
+                       "http://localhost:8090"):
+            headers = {"origin": origin} if origin else {}
+            for path in ("/api/logout", "/api/kill-all", "/api/slots"):
+                result = await self.client.post(path, headers=headers)
+                self.assertEqual(result.status_code, 403)
+                self.assertNotIn("set-cookie", result.headers)
+                self.assertEqual(self.app.STATE.slots["slot"]["status"], "online")
+            self.assertTrue((await self.client.get("/api/me")).json()["authenticated"])
+        rejected = await self.client.post("/api/logout",
+                                          headers={"origin": self.origin, "sec-fetch-site": "cross-site"})
+        self.assertEqual(rejected.status_code, 403)
+        self.assertTrue((await self.client.get("/api/me")).json()["authenticated"])
+        allowed = await self.client.post("/api/logout", headers={"origin": self.origin})
+        self.assertEqual(allowed.status_code, 200)
+        self.assertFalse((await self.client.get("/api/me")).json()["authenticated"])
+
+    def test_terminal_requires_matching_origin_and_session(self):
+        from starlette.websockets import WebSocket
+        session = self.client.cookies.get(self.app.SESSION_COOKIE)
+        cookie = (self.app.SESSION_COOKIE + "=" + session).encode("ascii")
+        for scheme, host, origin, allowed in (
+                ("ws", "127.0.0.1:8090", self.origin, True),
+                ("ws", "127.0.0.1:8090", "", False),
+                ("ws", "127.0.0.1:8090", "http://127.0.0.1:8081", False),
+                ("wss", "dashboard.example.invalid", "https://dashboard.example.invalid", True),
+                ("wss", "other.invalid", "https://other.invalid", False)):
+            headers = [(b"host", host.encode()), (b"cookie", cookie)]
+            if origin:
+                headers.append((b"origin", origin.encode()))
+            scope = {"type": "websocket", "scheme": scheme, "path": "/", "headers": headers}
+            ws = WebSocket(scope, None, None)
+            self.assertEqual(self.app._is_ws_authenticated(ws), allowed)
+            scope["headers"] = [h for h in headers if h[0] != b"cookie"]
+            self.assertFalse(self.app._is_ws_authenticated(WebSocket(scope, None, None)))
+
     async def test_expired_ticket_cannot_open_a_site(self):
         link = await self.start("/proxy/one/")
         with patch.object(self.app.websites, "time") as clock:

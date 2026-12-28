@@ -63,7 +63,8 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
     async def test_unexpected_error_has_one_matching_reference(self):
         marker = secrets.token_urlsafe(18)
         transport = httpx.ASGITransport(app=self.app.app)
-        async with httpx.AsyncClient(transport=transport, base_url="https://test.invalid") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8090",
+                                     headers={"origin": "http://127.0.0.1:8090"}) as client:
             with patch.object(self.app, "_is_authenticated", side_effect=ValueError(marker)), \
                     self.assertLogs(self.app.logger, level="ERROR") as logs:
                 response = await client.get("/api/me")
@@ -102,7 +103,8 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
     async def test_unexpected_restore_error_keeps_conflict_status(self):
         marker = secrets.token_urlsafe(18)
         transport = httpx.ASGITransport(app=self.app.app)
-        async with httpx.AsyncClient(transport=transport, base_url="https://test.invalid") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8090",
+                                     headers={"origin": "http://127.0.0.1:8090"}) as client:
             with patch.object(self.app, "_require_auth"), \
                     patch.object(self.app.profiles, "unseal", return_value=None), \
                     patch.object(self.app, "_apply_profile", side_effect=OSError(marker)), \

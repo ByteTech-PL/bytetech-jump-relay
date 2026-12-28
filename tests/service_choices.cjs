@@ -8,7 +8,9 @@ async function check(browser) {
   const page = await browser.newPage({baseURL: url.origin, locale: "pl-PL"});
   page.setDefaultTimeout(6000);
   const api = async (path, data) => {
-    const response = await page.request.fetch("/api/" + path, {method: data ? "POST" : "GET", data});
+    const response = await page.request.fetch("/api/" + path, {
+      method: data ? "POST" : "GET", data, headers: data ? {origin: url.origin} : {},
+    });
     assert.ok(response.ok(), path + " " + response.status());
     return response.json();
   };

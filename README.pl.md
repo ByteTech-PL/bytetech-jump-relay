@@ -40,7 +40,7 @@ Cloudflare Edge (Quick Tunnel, bez konta)
 Kontener Docker: bytetech-jump-relay
   ├─ cloudflared (tworzy tunel -> http://127.0.0.1:8080)
   ├─ FastAPI app.py (:8080)
-  │    ├─ Panel WWW z logowaniem (podpisane cookie HttpOnly, SameSite=Lax)
+  │    ├─ Panel WWW z logowaniem (podpisane cookie HttpOnly, SameSite=Strict)
   │    ├─ Generator skryptu klienta /s/<grant> + kontrola /api/slot-alive/<token>
   │    ├─ Mostek binarny WebSocket <-> TCP 127.0.0.1:2222
   │    ├─ Manager slotów (klucze Ed25519, dynamiczny authorized_keys, zdalny KILL)
@@ -216,12 +216,14 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - **Izolacja slotów przez `permitlisten`:** każdy slot dostaje osobną parę kluczy **Ed25519** oraz ograniczenie `no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc,permitlisten="0.0.0.0:<port>"` wyłącznie na własne 4 porty — klucz jednego slotu nie może zająć portów innego.
 - **Bindowanie wyłącznie na `127.0.0.1`:** panel i wszystkie porty tuneli wystawiane są na loopback hosta.
 - **Stabilność OpenSSH:** `PerSourcePenalties no` (zapobiega banowaniu `127.0.0.1` po skanach z internetu trafiających przez proxy), `ClientAliveInterval 10` / `ClientAliveCountMax 2`, automatyczne czyszczenie wiszących sesji `sshd` dla danego slotu przy reconnectcie i `KILL`.
-- **Ochrona panelu:** wszystkie endpointy zarządzające wymagają podpisanego cookie (`HttpOnly`, `SameSite=Lax`, flaga `Secure` przez HTTPS). Porównywanie haseł i tokenów używa `hmac.compare_digest`.
+- **Ochrona panelu:** wszystkie endpointy zarządzające wymagają podpisanego cookie (`HttpOnly`, `SameSite=Strict`, flaga `Secure` przez HTTPS). Porównywanie haseł i tokenów używa `hmac.compare_digest`.
 - **Bezpieczeństwo kluczy na hoście klienta:** klucz prywatny slotu trafia wyłącznie do pliku tymczasowego z ACL dla bieżącego użytkownika i jest kasowany w `finally` po zamknięciu lub zdalnym `KILL`.
 
 ---
 
 ## 8. API (skrót)
+
+Dla żądań zmieniających stan, w tym logowania i wylogowania, podaj `Origin` zgodny ze schematem, hostem i portem panelu. Przeglądarka robi to automatycznie. Taka sama kontrola obowiązuje w konsoli przeglądarkowej. Natywne połączenie slotu ma własny token. Za serwerem pośredniczącym zachowaj `Host` i ustaw `FORWARDED_ALLOW_IPS` wyłącznie na adresy zaufanych serwerów pośredniczących.
 
 - `GET /api/health` — status kontenera i `cloudflared_url` (publiczny)
 - `POST /api/login` / `POST /api/logout` / `GET /api/me` — sesja operatora

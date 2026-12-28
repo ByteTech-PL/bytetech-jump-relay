@@ -40,7 +40,7 @@ Cloudflare Edge (Quick Tunnel, no account required)
 Docker Container: bytetech-jump-relay
   ├─ cloudflared (creates tunnel -> http://127.0.0.1:8080)
   ├─ FastAPI app.py (:8080)
-  │    ├─ Authenticated Web UI (signed HttpOnly, SameSite=Lax cookie)
+  │    ├─ Authenticated Web UI (signed HttpOnly, SameSite=Strict cookie)
   │    ├─ Client script generator /s/<grant> + liveness endpoint /api/slot-alive/<token>
   │    ├─ Binary WebSocket <-> TCP 127.0.0.1:2222 bridge
   │    ├─ Slot manager (Ed25519 keys, dynamic authorized_keys, remote KILL)
@@ -216,12 +216,14 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - **Per-slot isolation with `permitlisten`:** every slot gets its own **Ed25519** keypair and `no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc,permitlisten="0.0.0.0:<port>"` scoped strictly to its 4 assigned ports.
 - **Loopback-only host exposure:** all published container ports bind exclusively to `127.0.0.1`.
 - **OpenSSH resilience:** `PerSourcePenalties no` prevents banning `127.0.0.1` after internet scanner noise hits the tunnel; `ClientAliveInterval 10` / `ClientAliveCountMax 2` and explicit stale-`sshd` cleanup prevent `port already in use` errors on reconnect.
-- **Authenticated management UI:** management endpoints require a signed cookie (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS); passwords and tokens are compared using `hmac.compare_digest`.
+- **Authenticated management UI:** management endpoints require a signed cookie (`HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS); passwords and tokens are compared using `hmac.compare_digest`.
 - **Minimal remote footprint:** private keys are written only to a user-scoped temp file (`icacls`) and deleted in `finally` on exit or remote `KILL`.
 
 ---
 
 ## 8. API Overview
+
+For dashboard requests that change state, including sign-in and sign-out, send an `Origin` matching the dashboard scheme, host and port. The browser does this automatically. Interactive browser sessions use the same check. Native slot connections use their own token. Behind a reverse proxy, preserve `Host` and set `FORWARDED_ALLOW_IPS` to the IP addresses of trusted proxies only.
 
 - `GET /api/health` — container & `cloudflared_url` status (public)
 - `POST /api/login` / `POST /api/logout` / `GET /api/me` — operator session
