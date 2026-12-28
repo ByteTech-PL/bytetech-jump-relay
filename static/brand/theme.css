@@ -1,0 +1,80 @@
+:root {
+  --bt-void: #050811;
+  --bt-surface: #0B1526;
+  --bt-surface-raised: #122039;
+  --bt-red: #FF254B;
+  --bt-blue: #1260FF;
+  --bt-cyan: #00DDFB;
+  --bt-white: #F2F6FC;
+  --bt-muted: #A8B7CB;
+  --bt-border: #26384F;
+  --bt-focus: #00DDFB;
+  --bt-cream: #FBF2E1;
+  --bt-ink: #0B1526;
+  --trace-red: #DC8381;
+  --trace-blue: #79C3CF;
+  --trace-gold: #E0BC79;
+  --trace-pink: #D987AD;
+  --trace-green: #88C39E;
+  --trace-purple: #AF9BDA;
+  --bt-font-brand: "Exo 2",Arial,sans-serif;
+  --bt-font-ui: Inter,Arial,sans-serif;
+  --bt-font-code: "JetBrains Mono",Consolas,monospace;
+  --bt-accent: var(--bt-cyan);
+  --bt-accent-secondary: var(--bt-blue);
+  --bt-accent-ink: var(--bt-void);
+  --bt-gradient: linear-gradient(90deg, #DC8381 0%, #79C3CF 20%, #E0BC79 40%, #D987AD 60%, #88C39E 80%, #AF9BDA 100%);
+  --bt-max-width: 1200px;
+  --bt-fast: 160ms;
+  --bt-normal: 240ms;
+  --bt-loop: 8000ms;
+  --bt-ease: cubic-bezier(.22,1,.36,1);
+  --bt-shadow: 0 20px 70px #0005;
+  --bt-radius-sm: 6px;
+  --bt-radius-md: 12px;
+  --bt-radius-lg: 20px;
+  --bt-space-1: 4px;
+  --bt-space-2: 8px;
+  --bt-space-3: 12px;
+  --bt-space-4: 16px;
+  --bt-space-5: 24px;
+  --bt-space-6: 32px;
+  --bt-space-7: 48px;
+  --bt-space-8: 64px;
+  --bt-space-9: 96px;
+  --bt-net-a: #00DDFB;
+  --bt-net-b: #1260FF;
+}
+:root, [data-bt-theme="dark"] {
+  --bt-ui-canvas: #050811;
+  --bt-ui-panel: #0B1526;
+  --bt-ui-raised: #122039;
+  --bt-ui-text: #F2F6FC;
+  --bt-ui-muted: #A8B7CB;
+  --bt-ui-border: #26384F;
+  --bt-ui-focus: #00DDFB;
+  --bt-ui-action: #00DDFB;
+  --bt-ui-on-action: #050811;
+  --bt-ui-ok: #91FF59;
+  --bt-ui-warn: #FFE07A;
+  --bt-ui-error: #FF7088;
+}
+[data-bt-theme="light"] {
+  --bt-ui-canvas: #FFFFFF;
+  --bt-ui-panel: #F2F6FC;
+  --bt-ui-raised: #FFFFFF;
+  --bt-ui-text: #0B1526;
+  --bt-ui-muted: #41546B;
+  --bt-ui-border: #CED9E6;
+  --bt-ui-focus: #094DCB;
+  --bt-ui-action: #094DCB;
+  --bt-ui-on-action: #FFFFFF;
+  --bt-ui-ok: #116636;
+  --bt-ui-warn: #805400;
+  --bt-ui-error: #AD1538;
+}
+[data-bt-branch="net"] {
+  --bt-accent: var(--bt-net-a);
+  --bt-accent-secondary: var(--bt-net-b);
+  --bt-branch-gradient: linear-gradient(90deg,var(--bt-accent),var(--bt-accent-secondary));
+}

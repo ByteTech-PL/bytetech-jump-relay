@@ -18,16 +18,16 @@
     svg(parent,"circle",{cx:x,cy:y,r:1.2,fill:"currentColor",stroke:"none"});
   }
 
-  // Three pairs of circuits repeat the order of the C6 nodes.
+  // Mirror the six trace colors across the frame.
   function traces(el, footer) {
     const rail = base(el,"frame-traces","0 0 1440 108");
     rail.setAttribute("preserveAspectRatio","none");
-    const keys = ["sec","net","core","ai","ops","jeff"];
+    const keys = ["red","blue","gold","pink","green","purple"];
     for (let side=0;side<2;side++) {
       const group = svg(rail,"g", {transform:side?"translate(1440 0) scale(-1 1)":"translate(0 0)"});
       for (let i=0;i<3;i++) {
         const color = keys[side?5-i:i];
-        const branch = svg(group,"g",{style:"color:var(--bt-c6-dark-"+color+")"});
+        const branch = svg(group,"g",{style:"color:var(--trace-"+color+")"});
         const end = (footer ? [440,533,634] : [182,319,453])[i];
         const y = footer ? 71+i*11 : 6+(i%2)*2;
         const to = y+(footer?8:9);
