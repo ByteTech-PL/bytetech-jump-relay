@@ -26,6 +26,7 @@ import paramiko
 import winrm
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, FileResponse, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
@@ -475,7 +476,12 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
     except Exception as exc:
         if revision != fwd.get("revision", 0):
             raise HTTPException(409, "edit_stale") from None
-        error = "Timeout — brak odpowiedzi" if isinstance(exc, TimeoutError) else str(exc)
+        if isinstance(exc, TimeoutError):
+            error = "Timeout — brak odpowiedzi"
+        elif isinstance(exc, ConnectionRefusedError):
+            error = "Connection refused"
+        else:
+            error = "Connection failed [" + _event("probe", "failed", logging.WARNING) + "]"
         rt.record("test", error=error)
     finally:
         if writer is not None:
@@ -762,8 +768,8 @@ async def _run_cloudflared_loop() -> None:
                             STATE.cloudflared_error = None
                             _event("tunnel", "online")
                     elif "ERR" in text or "error" in text.lower():
-                        if STATE.cloudflared_status != "online":
-                            STATE.cloudflared_error = text[-240:]
+                        if STATE.cloudflared_status != "online" and not STATE.cloudflared_error:
+                            STATE.cloudflared_error = _event("tunnel", "retrying", logging.WARNING)
 
             await asyncio.gather(
                 watch_stream(proc.stdout),
@@ -823,6 +829,30 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="ByteTech Jump Relay", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _error_detail(operation: str) -> dict:
+    return {"code": "operation_failed", "reference": _event(operation, "failed", logging.ERROR)}
+
+
+@app.middleware("http")
+async def operator_errors(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except Exception:
+        return JSONResponse({"detail": _error_detail("request")}, status_code=500)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, _exc: RequestValidationError):
+    # Keep the status and form guidance without returning submitted values.
+    return JSONResponse({"detail": "invalid_request"}, status_code=422)
+
+
+def _terminal_error(operation: str, english: bool) -> str:
+    reference = _event(operation, "failed", logging.WARNING)
+    label = "Operation failed. Reference" if english else "Błąd operacji. Numer zgłoszenia"
+    return json.dumps({"type": "out", "data": f"\r\n{label} {reference}\r\n"})
 
 
 class LoginBody(BaseModel):
@@ -1240,7 +1270,7 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
         raise HTTPException(status_code=400, detail="Nieprawidlowy adres docelowy.")
     proto = body.proto.strip().lower()
     if proto not in VALID_PROTOS:
-        raise HTTPException(status_code=400, detail=f"Nieobslugiwany protokol: {proto}")
+        raise HTTPException(status_code=400, detail="Nieobslugiwany protokol.")
 
     username = body.username.strip()
     password = body.password
@@ -1267,10 +1297,10 @@ async def api_create_forward(body: CreateForwardBody, request: Request) -> Dict[
         STATE.fwd_rt[fid] = rt
         try:
             await _start_forward_server(fwd)
-        except Exception as exc:
+        except Exception:
             STATE.forwards.pop(fid, None)
             STATE.fwd_rt.pop(fid, None)
-            raise HTTPException(status_code=500, detail=f"Nie udalo sie uruchomic listenera: {exc}")
+            raise HTTPException(500, _error_detail("start_forward")) from None
         STATE.save()
 
     # A poll can expose the row before its initial test completes. An edit
@@ -1375,7 +1405,7 @@ async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
             fwd.update(previous)
             for key in set(fwd) - set(previous):
                 del fwd[key]
-            raise HTTPException(500, "edit_save") from None
+            raise HTTPException(500, _error_detail("save_forward")) from None
         rt.password = new_password
         if route_changed:
             rt.reset_observation()
@@ -2393,14 +2423,10 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
             message = ("SSH host key missing or changed. Verify the fingerprint in Edit."
                        if english else "Brak klucza SSH lub klucz uległ zmianie. Sprawdź odcisk w edycji hosta.")
             await websocket.send_text(json.dumps({"type": "out", "data": message + "\r\n"}))
-        except Exception as exc:
+        except Exception:
             try:
-                await websocket.send_text(
-                    json.dumps({"type": "status", "data": "Błąd"})
-                )
-                await websocket.send_text(
-                    json.dumps({"type": "out", "data": (f"\r\n[SSH ERROR] {exc}\r\n" if english else f"\r\n[BŁĄD SSH] {exc}\r\n")})
-                )
+                await websocket.send_text(json.dumps({"type": "status", "data": "Error" if english else "Błąd"}))
+                await websocket.send_text(_terminal_error("ssh", english))
             except Exception:
                 pass
         finally:
@@ -2474,19 +2500,15 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
                             chunk += "\r\n"
                         if chunk:
                             await websocket.send_text(json.dumps({"type": "out", "data": chunk}))
-                    except Exception as exc:
-                        await websocket.send_text(
-                            json.dumps({"type": "out", "data": (f"\x1b[31m[ERROR] {exc}\x1b[0m\r\n" if english else f"\x1b[31m[BŁĄD] {exc}\x1b[0m\r\n")})
-                        )
+                    except Exception:
+                        await websocket.send_text(_terminal_error("winrm_command", english))
                 await websocket.send_text(json.dumps({"type": "out", "data": f"PS {host_out}> "}))
         except WebSocketDisconnect:
             pass
-        except Exception as exc:
+        except Exception:
             try:
-                await websocket.send_text(json.dumps({"type": "status", "data": "Błąd"}))
-                await websocket.send_text(
-                    json.dumps({"type": "out", "data": (f"\r\n[WinRM ERROR] {exc}\r\n" if english else f"\r\n[BŁĄD WinRM] {exc}\r\n")})
-                )
+                await websocket.send_text(json.dumps({"type": "status", "data": "Error" if english else "Błąd"}))
+                await websocket.send_text(_terminal_error("winrm", english))
             except Exception:
                 pass
         finally:
@@ -2551,8 +2573,8 @@ async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Respon
                 headers=headers,
                 content=body if body else None,
             )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Błąd połączenia z usługą docelową: {exc}")
+    except Exception:
+        raise HTTPException(502, _error_detail("open_website")) from None
 
     out_headers: Dict[str, str] = {}
     for k, v in resp.headers.items():

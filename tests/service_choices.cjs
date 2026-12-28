@@ -62,8 +62,24 @@ async function check(browser) {
       await site.close();
     }
   }
+  await target.locator("[data-trust-ssh]").click();
+  assert.ok(await page.locator("#edit-fingerprint").evaluate(e => document.activeElement === e));
+  assert.equal(await page.locator("#edit-key-target").textContent(), "SSH · second.invalid:22");
+  const fingerprint = "SHA256:" + "A".repeat(43);
+  await page.fill("#edit-fingerprint", fingerprint);
+  await page.click('#edit-form [type="submit"]');
+  await target.locator("[data-open-term]").waitFor();
+  assert.equal((await api("forwards")).forwards[1].ssh_fingerprint, fingerprint);
+  await page.reload();
+  await target.locator("[data-open-term]").waitFor();
+  await page.route("**/api/slots", route => route.request().method() === "POST"
+    ? route.fulfill({status:500, json:{detail:{code:"operation_failed", reference:"123456abcdef"}}})
+    : route.continue());
   for (const lang of ["en", "pl"]) {
     await page.locator(`[data-language="${lang}"]:visible`).first().click();
+    await page.click('#create-slot-form [type="submit"]');
+    const label = lang === "en" ? "Operation failed. Reference " : "Błąd operacji. Numer zgłoszenia ";
+    await page.locator("#toast").filter({hasText:label + "123456abcdef"}).waitFor();
     for (const width of [320,390,768,1260,1440,1920]) {
       await page.setViewportSize({width, height:900});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), lang + width);

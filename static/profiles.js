@@ -18,6 +18,7 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
   }
 
   function failure(error) {
+    if (error.reference) return message(error.message, true);
     const texts = {
       profile_empty: ["Brak otwartych slotów.", "No open slots."],
       profile_input: ["Użyj hasła profilu o długości od 12 do 256 znaków.", "Use a passphrase of 12 to 256 characters."],

@@ -1,4 +1,6 @@
 """Private startup values and operator-facing diagnostics. No external I/O."""
+import asyncio
+import json
 import os
 import secrets
 import stat
@@ -6,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import httpx
 
 
 class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
@@ -55,3 +59,49 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
             self.app.RelayState().load()
         self.assert_private(logs.records, marker)
         self.assertIn("operation=load_state outcome=failed", logs.output[0])
+
+    async def test_unexpected_error_has_one_matching_reference(self):
+        marker = secrets.token_urlsafe(18)
+        transport = httpx.ASGITransport(app=self.app.app)
+        async with httpx.AsyncClient(transport=transport, base_url="https://test.invalid") as client:
+            with patch.object(self.app, "_is_authenticated", side_effect=ValueError(marker)), \
+                    self.assertLogs(self.app.logger, level="ERROR") as logs:
+                response = await client.get("/api/me")
+            self.assertEqual(response.status_code, 500)
+            detail = response.json()["detail"]
+            self.assertEqual(set(detail), {"code", "reference"})
+            self.assertEqual(detail["code"], "operation_failed")
+            self.assertRegex(detail["reference"], r"^[0-9a-f]{12}$")
+            self.assertIn(detail["reference"], logs.output[0])
+            self.assertNotIn(marker, response.text)
+            self.assert_private(logs.records, marker)
+            invalid = await client.post("/api/login", json={"password": [marker]})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertEqual(invalid.json(), {"detail": "invalid_request"})
+            rejected = await client.post("/api/login", json={"password": marker})
+            self.assertEqual(rejected.status_code, 401)
+
+    async def test_tunnel_error_returns_only_a_reference(self):
+        marker = secrets.token_urlsafe(18)
+        state = self.app.RelayState()
+        with patch.object(self.app, "STATE", state), \
+                patch.object(asyncio, "create_subprocess_exec", side_effect=OSError(marker)), \
+                patch.object(asyncio, "sleep", side_effect=asyncio.CancelledError), \
+                self.assertLogs(self.app.logger, level="ERROR") as logs:
+            with self.assertRaises(asyncio.CancelledError):
+                await self.app._run_cloudflared_loop()
+            with patch.object(self.app, "_require_auth"), patch.object(self.app, "_get_listening_ports", return_value=set()), \
+                    patch.object(self.app, "_public_base_url", return_value=""):
+                data = await self.app.api_status(None)
+        ref = data["cloudflared_error"]
+        self.assertRegex(ref, r"^[0-9a-f]{12}$")
+        self.assertIn(ref, logs.output[0])
+        self.assertNotIn(marker, repr(data))
+        self.assert_private(logs.records, marker)
+
+    def test_terminal_errors_use_the_selected_language(self):
+        for english, label in ((True, "Reference"), (False, "Numer zgłoszenia")):
+            with self.assertLogs(self.app.logger, level="WARNING") as logs:
+                error = json.loads(self.app._terminal_error("ssh", english))
+            self.assertIn(label, error["data"])
+            self.assertIn(logs.records[0].args[-1], error["data"])

@@ -366,7 +366,7 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       showToast(t("Zapisano zmiany hosta.", "Host updated."));
     } catch (error) {
       if (editing === f) {
-        fields("error").textContent = errorText(error.message);
+        fields("error").textContent = error.reference ? error.message : errorText(error.message);
         fields("error").hidden = false;
       }
     } finally { submit.disabled = false; }
@@ -389,7 +389,7 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       showToast(t("Zmieniono usługę.", "Service changed."));
     } catch (error) {
       select.value = String(f.service_list.active);
-      showToast(errorText(error.message),true);
+      showToast(error.reference ? error.message : errorText(error.message),true);
       await refreshAll();
     } finally { select.disabled = false; }
   });

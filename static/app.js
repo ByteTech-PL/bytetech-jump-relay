@@ -198,6 +198,12 @@
     }
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
+      const reference = data.detail?.reference;
+      if (resp.status >= 500 && /^[0-9a-f]{12}$/.test(reference)) {
+        const error = new Error(t("Błąd operacji. Numer zgłoszenia ", "Operation failed. Reference ") + reference);
+        error.reference = reference;
+        throw error;
+      }
       const detail = typeof data.detail === "string" ? data.detail : "";
       if (url.startsWith("/api/profiles/") || options.method === "PATCH") throw new Error(detail);
       if (resp.status === 401) throw new Error(t("Nieprawidłowe hasło.", "Incorrect password."));
@@ -242,7 +248,9 @@
       cfStatusText.textContent = `CF: ${st.cloudflared_status}`;
       cfUrlEl.textContent = t("Inicjalizacja…", "Initializing…");
       btnCopyCf.disabled = true;
-      kpiCfState.textContent = st.cloudflared_error ? t("CF ponawia…", "CF retrying…") : t("CF startuje…", "CF starting…");
+      kpiCfState.textContent = st.cloudflared_error
+        ? t("Ponawianie. Numer ", "Retrying. Reference ") + st.cloudflared_error
+        : t("CF startuje…", "CF starting…");
     }
   }
 
@@ -369,6 +377,7 @@
   function forwardError(text) {
     if (text === "Slot nieaktywny") return t(text, "Inactive slot");
     if (text === "Timeout — brak odpowiedzi") return t(text, "Timeout — no response");
+    if (/^Connection failed \[[0-9a-f]{12}\]$/.test(text)) return t("Błąd połączenia ", "Connection failed ") + text.slice(-14);
     return text;
   }
 
