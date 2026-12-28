@@ -96,7 +96,6 @@ docker network create --driver bridge --opt com.docker.network.bridge.enable_icc
 docker run -d --name bytetech-jump-relay `
   --network jump-relay-only `
   --restart unless-stopped `
-  -e ENABLE_CLOUDFLARED=true `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
