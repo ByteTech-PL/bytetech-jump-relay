@@ -199,8 +199,11 @@
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const reference = data.detail?.reference;
-      if (resp.status >= 500 && /^[0-9a-f]{12}$/.test(reference)) {
-        const error = new Error(t("Błąd operacji. Numer zgłoszenia ", "Operation failed. Reference ") + reference);
+      if (/^[0-9a-f]{12}$/.test(reference)) {
+        const label = data.detail.code === "profile_failed"
+          ? t("Nie udało się przywrócić profilu. Sprawdź porty. Numer ", "Could not restore the profile. Check ports. Reference ")
+          : t("Błąd operacji. Numer zgłoszenia ", "Operation failed. Reference ");
+        const error = new Error(label + reference);
         error.reference = reference;
         throw error;
       }
@@ -592,7 +595,8 @@
       renderForwards(fw.forwards || []);
     } catch (err) {
       if (revision === refreshRevision && err.message !== "Unauthorized") {
-        el("kpi-poll-state").textContent = t("Dane nieaktualne", "Data out of date");
+        el("kpi-poll-state").textContent = t("Dane nieaktualne", "Data out of date") +
+          (err.reference ? " · " + err.reference : "");
       }
     }
   }
@@ -617,8 +621,13 @@
   btnLogout.addEventListener("click", async () => {
     try {
       await apiFetch("/api/logout", { method: "POST" });
-    } catch {}
-    showLogin();
+      showLogin();
+    } catch (error) {
+      if (error.message !== "Unauthorized") {
+        showToast(t("Wylogowanie nie powiodło się.", "Sign-out failed.") +
+          (error.reference ? " " + error.reference : ""), true);
+      }
+    }
   });
 
   btnCopyCf.addEventListener("click", () => {
@@ -860,14 +869,18 @@
   // Boot
   (async () => {
     try {
-      const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => r.json());
+      const me = await apiFetch("/api/me");
       if (me && me.authenticated) {
         showApp();
       } else {
         showLogin();
       }
-    } catch {
+    } catch (error) {
       showLogin();
+      if (error.reference) {
+        loginError.textContent = error.message;
+        loginError.hidden = false;
+      }
     }
   })();
 })();

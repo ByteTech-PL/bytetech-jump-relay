@@ -99,6 +99,23 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(marker, repr(data))
         self.assert_private(logs.records, marker)
 
+    async def test_unexpected_restore_error_keeps_conflict_status(self):
+        marker = secrets.token_urlsafe(18)
+        transport = httpx.ASGITransport(app=self.app.app)
+        async with httpx.AsyncClient(transport=transport, base_url="https://test.invalid") as client:
+            with patch.object(self.app, "_require_auth"), \
+                    patch.object(self.app.profiles, "unseal", return_value=None), \
+                    patch.object(self.app, "_apply_profile", side_effect=OSError(marker)), \
+                    self.assertLogs(self.app.logger, level="ERROR") as logs:
+                response = await client.post("/api/profiles/restore", headers={"x-relay-profile": "1"},
+                                             json={"mode": "new", "passphrase": marker})
+            self.assertEqual(response.status_code, 409)
+            detail = response.json()["detail"]
+            self.assertEqual(detail["code"], "profile_failed")
+            self.assertIn(detail["reference"], logs.output[0])
+            self.assertNotIn(marker, response.text)
+            self.assert_private(logs.records, marker)
+
     def test_terminal_errors_use_the_selected_language(self):
         for english, label in ((True, "Reference"), (False, "Numer zgłoszenia")):
             with self.assertLogs(self.app.logger, level="WARNING") as logs:

@@ -72,21 +72,41 @@ async function check(browser) {
   assert.equal((await api("forwards")).forwards[1].ssh_fingerprint, fingerprint);
   await page.reload();
   await target.locator("[data-open-term]").waitFor();
-  await page.route("**/api/slots", route => route.request().method() === "POST"
-    ? route.fulfill({status:500, json:{detail:{code:"operation_failed", reference:"123456abcdef"}}})
-    : route.continue());
+  let validate = false;
+  await page.route("**/api/slots", route => {
+    if (route.request().method() !== "POST") return route.continue();
+    if (validate) return route.fulfill({status:422, json:{detail:"invalid_request"}});
+    return route.fulfill({status:500, json:{detail:{code:"operation_failed", reference:"123456abcdef"}}});
+  });
   for (const lang of ["en", "pl"]) {
     await page.locator(`[data-language="${lang}"]:visible`).first().click();
+    validate = false;
     await page.click('#create-slot-form [type="submit"]');
     const label = lang === "en" ? "Operation failed. Reference " : "Błąd operacji. Numer zgłoszenia ";
     await page.locator("#toast").filter({hasText:label + "123456abcdef"}).waitFor();
+    validate = true;
+    await page.click('#create-slot-form [type="submit"]');
+    const invalid = lang === "en" ? "Check the form fields." : "Sprawdź dane formularza.";
+    await page.locator("#toast").filter({hasText:invalid}).waitFor();
     for (const width of [320,390,768,1260,1440,1920]) {
       await page.setViewportSize({width, height:900});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), lang + width);
       assert.ok(await rows.first().locator(".web-link").isVisible());
     }
   }
-  console.log("Shared services, new hosts, web links, reload and PL/EN layouts OK");
+  await page.route("**/api/logout", route => route.fulfill({
+    status:500, json:{detail:{code:"operation_failed", reference:"aabbccddeeff"}}
+  }));
+  await page.click("#btn-logout");
+  await page.locator("#toast").filter({hasText:"aabbccddeeff"}).waitFor();
+  assert.ok(await page.locator("#btn-logout").isVisible());
+  await page.unroute("**/api/logout");
+  await page.route("**/api/me", route => route.fulfill({
+    status:500, json:{detail:{code:"operation_failed", reference:"123456abcdef"}}
+  }));
+  await page.reload();
+  await page.locator("#login-error").filter({hasText:"123456abcdef"}).waitFor();
+  console.log("Shared services, host trust, web links, reload, error references and PL/EN layouts OK");
 }
 
 (async () => {

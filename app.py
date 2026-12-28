@@ -1156,7 +1156,8 @@ async def profile_operation(operation: str, request: Request) -> JSONResponse:
                 except HTTPException:
                     raise
                 except Exception:
-                    raise HTTPException(409, "profile_failed") from None
+                    ref = _event("restore_profile", "failed", logging.ERROR)
+                    raise HTTPException(409, {"code": "profile_failed", "reference": ref}) from None
                 result = {"ok": True}
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
