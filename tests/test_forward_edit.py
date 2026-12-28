@@ -189,19 +189,55 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
     async def test_proxy_web_link(self):
         await self.update(revision=0, active=4)
         req = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"x=1",
-                       "headers": [(b"cookie", b"bt_relay_session=private; site=ok")]},
+                       "headers": [(b"cookie", b"bt_relay_session=private; site=unrelated"),
+                                   (b"authorization", b"unrelated"), (b"x-private", b"unrelated"),
+                                   (b"referer", b"https://panel.invalid/")]},
                       AsyncMock(return_value={"type": "http.request", "body": b""}))
+        first = self.app.websites.Website()
+        second = self.app.websites.Website()
+        received = []
 
         def website(request):
             self.assertEqual(str(request.url), "https://127.0.0.1:14032/?x=1")
-            self.assertEqual(request.headers["cookie"], "site=ok")
-            return httpx.Response(200, content=gzip.compress(b"hello"), headers={"content-encoding": "gzip"})
+            self.assertEqual(request.headers["host"], "test.invalid")
+            self.assertEqual(request.extensions["sni_hostname"], "test.invalid")
+            for name in ("authorization", "x-private", "referer"):
+                self.assertNotIn(name, request.headers)
+            received.append(request.headers.get("cookie"))
+            return httpx.Response(200, content=gzip.compress(b"hello"),
+                                  headers={"content-encoding": "gzip", "set-cookie": "site=one; Path=/",
+                                           "access-control-allow-origin": "*", "x-private": "not-shared"})
 
         client = httpx.AsyncClient
         with patch.object(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(website), **kw)):
-            response = await self.app.api_http_proxy_path(self.fid, "", req)
-        self.assertEqual(response.body, b"hello")
-        self.assertNotIn("content-encoding", response.headers)
+            for view in (first, first, second):
+                response = await view.fetch(self.fwd, "", req, b"/?x=1")
+                self.assertEqual(response.body, b"hello")
+                for name in ("content-encoding", "set-cookie", "access-control-allow-origin", "x-private"):
+                    self.assertNotIn(name, response.headers)
+        self.assertEqual(received, [None, "site=one", None])
+
+    async def test_web_auth_is_scoped_to_https_and_redirects_stay_on_target(self):
+        site = self.app.websites.Website()
+        req = Request({"type": "http", "method": "GET", "headers": []},
+                      AsyncMock(return_value={"type": "http.request", "body": b""}))
+        seen = []
+
+        def website(request):
+            seen.append("authorization" in request.headers)
+            location = "/local?p=1" if len(seen) == 1 else "https://elsewhere.invalid/"
+            return httpx.Response(302, headers={"location": location})
+
+        client = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(website), **kw)):
+            await self.update(revision=0, active=3)
+            one = await site.fetch(self.fwd, self.runtime.password, req, b"/")
+            self.assertEqual(one.headers["location"], "/local?p=1")
+            await self.update(revision=1, active=4)
+            two = await self.app.websites.Website().fetch(self.fwd, self.runtime.password, req, b"/")
+            self.assertEqual(two.status_code, 502)
+            self.assertNotIn("location", two.headers)
+        self.assertEqual(seen, [False, True])
 
     async def test_switch_while_initial_measurement_pending(self):
         app = self.app

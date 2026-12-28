@@ -44,7 +44,7 @@ RUN useradd -m -s /bin/sh relay \
 WORKDIR /app
 
 COPY sshd_config /usr/local/etc/sshd_config
-COPY app.py profiles.py host_trust.py /app/
+COPY app.py profiles.py host_trust.py websites.py /app/
 COPY static /app/static
 RUN mkdir -p /app/static/vendor \
     && curl -fsSL "https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js" -o /app/static/vendor/xterm.min.js \

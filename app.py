@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import ipaddress
 import json
 import logging
@@ -20,8 +19,8 @@ from urllib.parse import quote, urlparse
 
 import host_trust
 import profiles
+import websites
 from cryptography.exceptions import InvalidTag
-import httpx
 import paramiko
 import winrm
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -2531,20 +2530,6 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
     await websocket.close()
 
 
-_HOP_HEADERS = {
-    "content-encoding",
-    "transfer-encoding",
-    "connection",
-    "content-length",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "te",
-    "trailers",
-    "upgrade",
-}
-
-
 async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Response:
     _require_auth(request)
     fwd = STATE.forwards.get(fwd_id)
@@ -2554,45 +2539,12 @@ async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Respon
     proto = fwd.get("proto", "http")
     if proto not in ("http", "https"):
         raise HTTPException(status_code=400, detail="Proxy HTTP obsługuje tylko forwardy HTTP/HTTPS.")
-    local_port = int(fwd["local_port"])
-    qs = f"?{request.url.query}" if request.url.query else ""
-    url = f"{proto}://127.0.0.1:{local_port}/{path}{qs}"
-
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "accept-encoding", "connection", "cookie")
-    }
-    # Keep the management session on the relay, never on a forwarded host.
-    cookies = {k: v for k, v in request.cookies.items() if k != SESSION_COOKIE}
-    username = (fwd.get("username") or "").strip()
-    if username and rt.password and "authorization" not in {k.lower() for k in headers}:
-        b64 = base64.b64encode(f"{username}:{rt.password}".encode("utf-8")).decode("ascii")
-        headers["Authorization"] = f"Basic {b64}"
-
-    body = await request.body()
+    query = request.scope.get("query_string", b"")
+    raw_path = b"/" + quote(path).encode("ascii") + (b"?" + query if query else b"")
     try:
-        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=20.0,
-                                     cookies=cookies) as client:
-            resp = await client.request(
-                method=request.method,
-                url=url,
-                headers=headers,
-                content=body if body else None,
-            )
+        return await websites.Website().fetch(fwd, rt.password, request, raw_path, prefix=f"/proxy/{fwd_id}")
     except Exception:
         raise HTTPException(502, _error_detail("open_website")) from None
-
-    out_headers: Dict[str, str] = {}
-    for k, v in resp.headers.items():
-        lk = k.lower()
-        if lk in _HOP_HEADERS or lk == "content-encoding":  # httpx already decoded resp.content
-            continue
-        if lk == "location" and v.startswith("/"):
-            v = f"/proxy/{fwd_id}{v}"
-        out_headers[k] = v
-
-    return Response(content=resp.content, status_code=resp.status_code, headers=out_headers)
 
 
 @app.api_route("/proxy/{fwd_id}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
