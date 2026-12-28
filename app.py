@@ -419,7 +419,7 @@ def _client_origin() -> str:
             return ""
     except ValueError:
         return ""
-    return value.lower()
+    return value.lower().removesuffix(":443")
 
 
 def _download_slot(grant: str, request: Request) -> dict:
@@ -1008,6 +1008,7 @@ async def api_status(request: Request) -> Dict[str, Any]:
         "cloudflared_enabled": ENABLE_CLOUDFLARED,
         "cloudflared_status": STATE.cloudflared_status,
         "cloudflared_url": STATE.cloudflared_url,
+        "configured_origin": _client_origin() if os.environ.get("RELAY_PUBLIC_URL") else "",
         "cloudflared_error": STATE.cloudflared_error,
         "public_url": _public_base_url(request),
         "slot_count": len(active_slots),
@@ -1608,11 +1609,10 @@ async def api_slot_script(token: str, request: Request) -> PlainTextResponse:
     alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
     ports = slot["ports"]
     sid = slot["id"]
-    label_safe = " ".join((slot.get("label") or f"Slot {slot['slot_index'] + 1}").splitlines()).replace("'", "''")
     priv_key = slot["private_key"].replace("\r\n", "\n").strip() + "\n"
 
     # Build classic C# 5 code compatible with both Windows PowerShell 5.1 and PowerShell 7+
-    ps_script = f"""# ByteTech Jump Relay - Slot: {label_safe} ({sid})
+    ps_script = f"""# ByteTech Jump Relay
 # Zero-.exe PowerShell + built-in ssh.exe over WSS (TLS 1.2+)
 $ErrorActionPreference = 'Stop'
 if ([System.Net.ServicePointManager]::ServerCertificateValidationCallback -or ('BtWssTcpProxy' -as [type])) {{
@@ -1628,7 +1628,6 @@ try {{
 }} catch {{}}
 
 $SlotId    = '{sid}'
-$SlotLabel = '{label_safe}'
 $WsUrl     = '{ws_url}'
 $AliveUrl  = '{alive_url}'
 $PortSocks = {ports['socks']}
@@ -1636,7 +1635,7 @@ $PortRdp   = {ports['rdp']}
 $PortWinrm = {ports['winrm']}
 $PortSsh   = {ports['ssh']}
 
-Write-Host "=== ByteTech Jump Relay :: $SlotLabel ($SlotId) ===" -ForegroundColor Cyan
+Write-Host "=== ByteTech Jump Relay ===" -ForegroundColor Cyan
 
 # Check OpenSSH client availability
 $SshCmd = Get-Command ssh.exe -ErrorAction SilentlyContinue
@@ -1665,7 +1664,7 @@ if ($IsAdmin) {{
             Write-Host "[OK] WinRM / LocalAccountTokenFilterPolicy gotowe" -ForegroundColor Green
         }}
     }} catch {{
-        Write-Host "[!] Ostrzezenie WinRM: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "[!] WinRM setup did not complete." -ForegroundColor Yellow
     }}
 }} else {{
     Write-Host "[i] Brak uprawnien administratora - pomijam konfiguracje WinRM." -ForegroundColor DarkGray
@@ -1689,6 +1688,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -1698,6 +1698,7 @@ public class BtWssTcpProxy : IDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
     public int LocalPort {{ get; private set; }}
+    public volatile bool TrustFailed;
 
     private static bool _tlsConfigured = false;
     private static readonly object _tlsLock = new object();
@@ -1745,7 +1746,7 @@ public class BtWssTcpProxy : IDisposable
             {{
                 break;
             }}
-            catch (Exception ex)
+            catch (Exception)
             {{
                 if (!_cts.IsCancellationRequested)
                 {{
@@ -1783,10 +1784,18 @@ public class BtWssTcpProxy : IDisposable
         }}
         catch (Exception ex)
         {{
-            if (!_cts.IsCancellationRequested)
+            for (Exception cause = ex; cause != null; cause = cause.InnerException)
             {{
-                Console.WriteLine("[BtWssTcpProxy] Connection failed. Verify certificate trust and hostname.");
+                WebException web = cause as WebException;
+                if (cause is AuthenticationException || (web != null &&
+                    (web.Status == WebExceptionStatus.TrustFailure || web.Status == WebExceptionStatus.SecureChannelFailure)))
+                {{
+                    TrustFailed = true;
+                    break;
+                }}
             }}
+            if (!_cts.IsCancellationRequested)
+                Console.WriteLine("[BtWssTcpProxy] Connection failed.");
         }}
         finally
         {{
@@ -1862,7 +1871,7 @@ try {{
         }}
 
         $Ts = Get-Date -Format 'HH:mm:ss'
-        Write-Host "[$Ts] Laczenie tunelu -> $WsUrl ..." -ForegroundColor Cyan
+        Write-Host "[$Ts] Connecting to relay..." -ForegroundColor Cyan
         $StartTick = Get-Date
 
         & $SshCmd.Source -N -i $KeyPath `
@@ -1879,6 +1888,9 @@ try {{
             -p $Proxy.LocalPort `
             relay@127.0.0.1
 
+        if ($Proxy.TrustFailed) {{
+            throw 'WSS certificate verification failed. Confirm hostname and trust before reconnecting.'
+        }}
         $Elapsed = ((Get-Date) - $StartTick).TotalSeconds
         if (-not (Test-BtSlotAlive -Url $AliveUrl)) {{
             Write-Host "[X] Slot zostal zakonczony (KILL) przez operatora. Konczenie." -ForegroundColor Red
@@ -1907,13 +1919,13 @@ finally {{
     return PlainTextResponse(ps_script, headers={"Cache-Control": "no-store"}, media_type="text/plain; charset=utf-8")
 
 
+CLIENT_TLS = Path(__file__).with_name("client_tls.py").read_text(encoding="utf-8")
 SH_CLIENT_TEMPLATE = r"""#!/usr/bin/env bash
-# ByteTech Jump Relay - Slot: __LABEL__ (__SLOT_ID__)
+# ByteTech Jump Relay
 # Zero-dependency Linux / macOS client (ssh + curl + python3 stdlib RFC 6455 WSS proxy)
 set -u
 
 SLOT_ID='__SLOT_ID__'
-SLOT_LABEL='__LABEL_SH__'
 WS_URL='__WS_URL__'
 ALIVE_URL='__ALIVE_URL__'
 PORT_SOCKS='__PORT_SOCKS__'
@@ -1921,7 +1933,7 @@ PORT_RDP='__PORT_RDP__'
 PORT_WINRM='__PORT_WINRM__'
 PORT_SSH='__PORT_SSH__'
 
-printf '\033[36m=== ByteTech Jump Relay :: %s (%s) ===\033[0m\n' "$SLOT_LABEL" "$SLOT_ID"
+printf '\033[36m=== ByteTech Jump Relay ===\033[0m\n'
 
 for bin in ssh curl python3; do
   if ! command -v "$bin" >/dev/null 2>&1; then
@@ -1996,6 +2008,9 @@ def _send_frame(sock, opcode, payload):
     sock.sendall(bytes(header) + masked)
 
 
+__TLS_POLICY__
+
+
 def _open_ws(ws_url):
     parsed = urlparse(ws_url)
     if parsed.scheme.lower() != "wss":
@@ -2006,14 +2021,8 @@ def _open_ws(ws_url):
     if parsed.query:
         path = path + "?" + parsed.query
 
-    ctx = ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     raw = socket.create_connection((host, port), timeout=15)
-    try:
-        sock = ctx.wrap_socket(raw, server_hostname=host)
-    except Exception:
-        raw.close()
-        raise
+    sock = verified_tls(raw, host)
 
     sock.settimeout(15)
     key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -2105,8 +2114,13 @@ def main():
     ws_url = sys.argv[1]
     try:
         sock, buf = _open_ws(ws_url)
+    except ssl.SSLError:
+        with open(__file__ + ".tls-failed", "w", encoding="ascii"):
+            pass
+        sys.stderr.write("[ws_proxy] TLS verification failed. Check certificate and hostname.\n")
+        sys.exit(1)
     except Exception:
-        sys.stderr.write("[ws_proxy] connection failed. Check certificate trust and hostname.\n")
+        sys.stderr.write("[ws_proxy] connection failed.\n")
         sys.exit(1)
 
     try:
@@ -2173,7 +2187,7 @@ while true; do
   fi
 
   TS="$(date '+%H:%M:%S')"
-  printf '\033[36m[%s] Connecting tunnel -> %s ...\033[0m\n' "$TS" "$WS_URL"
+  printf '\033[36m[%s] Connecting to relay...\033[0m\n' "$TS"
   START_TS="$(date +%s)"
 
   ssh -N -i "$KEY_PATH" \
@@ -2190,6 +2204,10 @@ while true; do
     -R "0.0.0.0:${PORT_SSH}:127.0.0.1:22" \
     relay@127.0.0.1
 
+  if [ -f "$PROXY_PY.tls-failed" ]; then
+    printf '%s\n' 'WSS trust check failed. Stopping.' >&2
+    exit 1
+  fi
   END_TS="$(date +%s)"
   ELAPSED="$((END_TS - START_TS))"
 
@@ -2222,14 +2240,11 @@ async def api_slot_sh_script(token: str, request: Request) -> PlainTextResponse:
     alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
     ports = slot["ports"]
     sid = slot["id"]
-    raw_label = " ".join((slot.get("label") or f"Slot {slot['slot_index'] + 1}").splitlines())
-    label_sh = raw_label.replace("'", "'\"'\"'")
     priv_key = slot["private_key"].replace("\r\n", "\n").rstrip()
 
     script = (
-        SH_CLIENT_TEMPLATE.replace("__LABEL_SH__", label_sh)
-        .replace("__LABEL__", raw_label.replace("\n", " "))
-        .replace("__SLOT_ID__", sid)
+        SH_CLIENT_TEMPLATE.replace("__SLOT_ID__", sid)
+        .replace("__TLS_POLICY__", CLIENT_TLS)
         .replace("__WS_URL__", ws_url)
         .replace("__ALIVE_URL__", alive_url)
         .replace("__PORT_SOCKS__", str(ports["socks"]))

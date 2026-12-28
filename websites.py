@@ -65,7 +65,7 @@ def _browser_response(response: httpx.Response, target: httpx.URL) -> Response:
     outgoing = {k: v for k, v in response.headers.items() if k.lower() in _RESPONSE}
     outgoing.update({"cache-control": "no-store", "referrer-policy": "no-referrer",
                      "x-content-type-options": "nosniff", "cross-origin-opener-policy": "same-origin"})
-    if response.is_redirect:
+    if response.has_redirect_location:
         dest = target.join(response.headers["location"])
         if ((dest.scheme, dest.netloc) != (target.scheme, target.netloc)
                 or dest.raw_path.startswith(b"//") or b"\\" in dest.raw_path):

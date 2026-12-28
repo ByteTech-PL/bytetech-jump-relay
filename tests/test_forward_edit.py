@@ -248,6 +248,8 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
 
         def website(request):
             seen.append("authorization" in request.headers)
+            if len(seen) == 3:
+                return httpx.Response(304, headers={"etag": "same-version"})
             location = "/local?p=1" if len(seen) == 1 else "https://elsewhere.invalid/"
             return httpx.Response(302, headers={"location": location})
 
@@ -260,7 +262,10 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
             two = await self.app.websites.Website().fetch(self.fwd, self.runtime.password, req, b"/")
             self.assertEqual(two.status_code, 502)
             self.assertNotIn("location", two.headers)
-        self.assertEqual(seen, [False, True])
+            unchanged = await self.app.websites.Website().fetch(self.fwd, "", req, b"/")
+            self.assertEqual(unchanged.status_code, 304)
+            self.assertEqual(unchanged.headers["etag"], "same-version")
+        self.assertEqual(seen, [False, True, False])
 
     async def test_switch_while_initial_measurement_pending(self):
         app = self.app

@@ -233,9 +233,14 @@
     kpiFwdPorts.textContent = st.forward_port_range;
     kpiUptime.textContent = formatDuration(st.uptime_sec);
 
-    currentCfUrl = st.cloudflared_url || "";
+    currentCfUrl = st.configured_origin || st.cloudflared_url || "";
     cfDot.className = "dot";
-    if (!st.cloudflared_enabled) {
+    if (st.configured_origin) {
+      cfStatusText.textContent = t("Własny adres HTTPS", "Custom HTTPS address");
+      cfUrlEl.textContent = st.configured_origin;
+      btnCopyCf.disabled = false;
+      kpiCfState.textContent = t("Ustawiono adres HTTPS", "HTTPS address configured");
+    } else if (!st.cloudflared_enabled) {
       cfStatusText.textContent = t("Tylko lokalnie", "Local only");
       cfUrlEl.textContent = st.public_url || "—";
       btnCopyCf.disabled = !st.public_url;
