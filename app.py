@@ -2481,29 +2481,28 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
 
     if proto == "winrm":
         endpoint = f"http://127.0.0.1:{local_port}/wsman"
+        session: Optional[winrm.Session] = None
 
-        def _connect_winrm() -> Tuple[winrm.Session, str, str]:
-            last_err: Optional[Exception] = None
-            for transport in ("ntlm", "basic"):
-                try:
-                    s = winrm.Session(endpoint, auth=(username, password), transport=transport)
-                    r = s.run_cmd("hostname")
-                    if r.status_code == 0 or (r.std_out and r.std_out.strip()):
-                        host_out = r.std_out.decode("utf-8", errors="replace").strip() or target_host
-                        return s, transport, host_out
-                    last_err = RuntimeError(
-                        r.std_err.decode("utf-8", errors="replace").strip() or f"exit {r.status_code}"
-                    )
-                except Exception as exc:
-                    last_err = exc
-            raise RuntimeError(str(last_err or "Nie udało się połączyć przez WinRM"))
+        def _connect_winrm() -> Tuple[winrm.Session, str]:
+            client = winrm.Session(endpoint, auth=(username, password), transport="ntlm",
+                                   message_encryption="always")
+            try:
+                result = client.run_cmd("hostname")
+                if result.status_code != 0:
+                    raise RuntimeError("WinRM session setup failed")
+                name = result.std_out.decode("utf-8", errors="replace").strip()
+                return client, name or target_host
+            except Exception:
+                client.protocol.transport.close_session()
+                raise
 
         try:
             await websocket.send_text(
                 json.dumps({"type": "status", "data": f"Łączenie WinRM z {target_host}..."})
             )
-            session, used_transport, host_out = await asyncio.to_thread(_connect_winrm)
-            await websocket.send_text(json.dumps({"type": "status", "data": f"Połączono ({used_transport.upper()})"}))
+            session, host_out = await asyncio.to_thread(_connect_winrm)
+            used_transport = "ntlm"
+            await websocket.send_text(json.dumps({"type": "status", "data": "Połączono (NTLM)"}))
             prompt = f"\r\nPS {host_out}> "
             await websocket.send_text(
                 json.dumps(
@@ -2541,10 +2540,15 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         except Exception:
             try:
                 await websocket.send_text(json.dumps({"type": "status", "data": "Error" if english else "Błąd"}))
+                note = ("WinRM requires NTLM and message encryption."
+                        if english else "WinRM wymaga NTLM i szyfrowania wiadomości.")
+                await websocket.send_text(json.dumps({"type": "out", "data": note + "\r\n"}))
                 await websocket.send_text(_terminal_error("winrm", english))
             except Exception:
                 pass
         finally:
+            if session is not None:
+                await asyncio.to_thread(session.protocol.transport.close_session)
             try:
                 await websocket.close()
             except Exception:

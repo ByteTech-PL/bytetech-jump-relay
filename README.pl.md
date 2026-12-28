@@ -192,12 +192,9 @@ Relay przechowuje ciasteczka każdej strony w pamięci na czas jej sesji. Zapisa
 
 ## 6. Rozwiązywanie problemów
 
-### WinRM: błąd `TrustedHosts` dla `127.0.0.1`
-Uruchom raz u siebie w PowerShellu jako Administrator:
-```powershell
-Set-Item WSMan:\localhost\Client\TrustedHosts -Value "127.0.0.1" -Concatenate -Force
-```
-Gdy lokalny provider `WSMan:` nie odpowiada, dopisz `127.0.0.1` do wartości `trusted_hosts` w kluczu rejestru `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Client`.
+### WinRM w przeglądarce
+
+Konsola w przeglądarce obsługuje WinRM przez HTTP z NTLM i obowiązkowym szyfrowaniem wiadomości. Nie ponawia próby przez Basic. Po błędzie sprawdź konfigurację usługi i zasady uwierzytelniania celu. Jeżeli host wymaga HTTPS, Kerberosa lub innej metody, użyj zatwierdzonego klienta natywnego i zweryfikuj tożsamość hosta. Zachowaj zasady bezpieczeństwa celu.
 
 ### Zdalny Windows nie ma `ssh.exe`
 Na zdalnej maszynie (jako Administrator):

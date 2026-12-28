@@ -46,6 +46,29 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
         req = Request({"type": "http", "headers": [(b"content-type", b"application/json")]}, receive)
         return await self.app.api_edit_forward(self.fid, req)
 
+    async def test_winrm_uses_one_encrypted_method_even_on_failure(self):
+        await self.update(revision=0, active=1)
+        for failed in (True, False):
+            ws = AsyncMock()
+            ws.query_params = {"lang": "en"}
+            ws.receive_text.side_effect = ["{}", self.app.WebSocketDisconnect()]
+            with patch.object(self.app, "_is_ws_authenticated", return_value=True), \
+                    patch.object(self.app.winrm, "Session") as factory:
+                session = factory.return_value
+                if failed:
+                    session.run_cmd.side_effect = OSError("private fixture")
+                else:
+                    session.run_cmd.return_value = Mock(status_code=0, std_out=b"sample")
+                await self.app.ws_terminal(ws, self.fid)
+                self.assertEqual(factory.call_count, 1)
+                self.assertEqual(factory.call_args.kwargs["transport"], "ntlm")
+                self.assertEqual(factory.call_args.kwargs["message_encryption"], "always")
+                session.protocol.transport.close_session.assert_called_once()
+                events = [json.loads(c.args[0])["data"] for c in ws.send_text.call_args_list]
+                self.assertTrue(any("NTLM" in event for event in events))
+                self.assertFalse(any("private fixture" in event for event in events))
+                self.assertEqual(any("Reference" in event for event in events), failed)
+
     async def test_host_trust_stays_local_to_one_destination(self):
         pin = "SHA256:" + "A" * 43
         replacement = "SHA256:" + "B" * 42 + "E"

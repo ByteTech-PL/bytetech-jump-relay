@@ -192,12 +192,9 @@ The relay keeps each site's cookies in memory for that session. Saved web creden
 
 ## 6. Troubleshooting
 
-### WinRM: `TrustedHosts` error for `127.0.0.1`
-Run once locally in an elevated PowerShell window:
-```powershell
-Set-Item WSMan:\localhost\Client\TrustedHosts -Value "127.0.0.1" -Concatenate -Force
-```
-If the local `WSMan:` provider is unresponsive, add `127.0.0.1` directly to `trusted_hosts` under `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Client`.
+### WinRM in the browser
+
+The browser console supports WinRM over HTTP with NTLM and mandatory message encryption. It does not retry with Basic. Check the target listener and approved authentication policy when a connection fails. If the destination requires HTTPS, Kerberos or another method, use your approved native client and verify the host identity. Do not relax the destination policy to connect.
 
 ### Remote Windows is missing `ssh.exe`
 On the remote host (as Administrator):
