@@ -34,6 +34,36 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("bt-jump-relay")
+# HTTP request logs can include private paths and query parameters.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _event(operation: str, outcome: str, level: int = logging.INFO) -> str:
+    """Only call with fixed event names. No request values or exception text."""
+    reference = secrets.token_hex(6)
+    logger.log(level, "operation=%s outcome=%s ref=%s", operation, outcome, reference)
+    return reference
+
+
+def _operator_password(path: Path) -> str:
+    configured = os.environ.get("RELAY_UI_PASSWORD")
+    if configured:
+        if path.exists():
+            path.unlink(missing_ok=True)
+        return configured
+
+    # mkstemp creates a private file before any secret is written. Rotate on restart.
+    generated = secrets.token_urlsafe(24)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".ui-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(generated)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    _event("dashboard_setup", "temporary_password_ready")
+    return generated
+
 
 BASE_DIR = Path("/app")
 STATIC_DIR = BASE_DIR / "static"
@@ -57,13 +87,7 @@ ENABLE_CLOUDFLARED = os.environ.get("ENABLE_CLOUDFLARED", "true").strip().lower(
     "yes",
     "on",
 )
-RAW_UI_PASSWORD = os.environ.get("RELAY_UI_PASSWORD", "")
-if not RAW_UI_PASSWORD:
-    RAW_UI_PASSWORD = secrets.token_urlsafe(12)
-    logger.warning(
-        "RELAY_UI_PASSWORD was empty; generated one-time session password: %s",
-        RAW_UI_PASSWORD,
-    )
+RAW_UI_PASSWORD = _operator_password(Path("/run/relay/ui-password"))
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -162,8 +186,8 @@ class RelayState:
                 self.slot_rt.setdefault(sid, SlotRuntime())
             for fid in self.forwards:
                 self.fwd_rt.setdefault(fid, ForwardRuntime())
-        except Exception as exc:
-            logger.error("Failed to load state file: %s", exc)
+        except Exception:
+            _event("load_state", "failed", logging.ERROR)
 
     def save(self) -> None:
         payload = {
@@ -300,8 +324,8 @@ def _kill_sshd_for_ports(ports: List[int]) -> List[int]:
             killed.append(pid)
         except ProcessLookupError:
             continue
-        except Exception as exc:
-            logger.warning("Failed to terminate pid %s: %s", pid, exc)
+        except Exception:
+            _event("stop_listener", "failed", logging.WARNING)
 
     if killed:
         time.sleep(0.15)
@@ -633,9 +657,9 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
             t1 = asyncio.create_task(pump(c_reader, u_writer, True))
             t2 = asyncio.create_task(pump(u_reader, c_writer, False))
             await asyncio.gather(t1, t2, return_exceptions=True)
-        except Exception as exc:
-            rt.record("connection", error=str(exc))
-            logger.debug("Forward %s (%s:%s) error: %s", fid, target_host, target_port, exc)
+        except Exception:
+            ref = _event("forward", "failed", logging.WARNING)
+            rt.record("connection", error=f"Connection failed [{ref}]")
         finally:
             rt.active_conns = max(0, rt.active_conns - 1)
             for w in (c_writer, u_writer):
@@ -648,14 +672,7 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
 
     server = await asyncio.start_server(handle_client, "0.0.0.0", local_port)
     rt.server = server
-    logger.info(
-        "Forward %s started: 0.0.0.0:%d -> slot %s SOCKS5 -> %s:%d",
-        fid,
-        local_port,
-        slot_id,
-        target_host,
-        target_port,
-    )
+    _event("forward", "started")
 
 
 async def _stop_forward_server(fid: str) -> None:
@@ -742,7 +759,7 @@ async def _run_cloudflared_loop() -> None:
                             STATE.cloudflared_url = url
                             STATE.cloudflared_status = "online"
                             STATE.cloudflared_error = None
-                            logger.info("Cloudflare Quick Tunnel active: %s", url)
+                            _event("tunnel", "online")
                     elif "ERR" in text or "error" in text.lower():
                         if STATE.cloudflared_status != "online":
                             STATE.cloudflared_error = text[-240:]
@@ -751,12 +768,11 @@ async def _run_cloudflared_loop() -> None:
                 watch_stream(proc.stdout),
                 watch_stream(proc.stderr),
             )
-            rc = await proc.wait()
+            await proc.wait()
             STATE.cloudflared_proc = None
             STATE.cloudflared_status = "reconnecting"
             STATE.cloudflared_url = None
-            STATE.cloudflared_error = f"cloudflared exited with code {rc}"
-            logger.warning("cloudflared exited with code %s, restarting in %ds", rc, backoff)
+            STATE.cloudflared_error = _event("tunnel", "exited", logging.WARNING)
         except asyncio.CancelledError:
             if proc is not None and proc.returncode is None:
                 proc.terminate()
@@ -767,10 +783,9 @@ async def _run_cloudflared_loop() -> None:
             STATE.cloudflared_proc = None
             STATE.cloudflared_status = "stopped"
             raise
-        except Exception as exc:
+        except Exception:
             STATE.cloudflared_status = "error"
-            STATE.cloudflared_error = str(exc)
-            logger.error("cloudflared supervisor error: %s", exc)
+            STATE.cloudflared_error = _event("tunnel", "failed", logging.ERROR)
 
         await asyncio.sleep(backoff)
         backoff = min(backoff * 2, 30)
@@ -786,8 +801,8 @@ async def lifespan(_: FastAPI):
         if slot and slot.get("status") != "revoked":
             try:
                 await _start_forward_server(fwd)
-            except Exception as exc:
-                logger.error("Failed to restore forward %s: %s", fid, exc)
+            except Exception:
+                _event("restore_forward", "failed", logging.ERROR)
 
     if ENABLE_CLOUDFLARED:
         STATE.cloudflared_task = asyncio.create_task(_run_cloudflared_loop())
@@ -2189,7 +2204,7 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
     rt.client_ip = _client_ip_from_ws(websocket)
     rt.connected_since = time.time()
     rt.last_seen = rt.connected_since
-    logger.info("WS bridge opened for slot %s from %s", slot_id, rt.client_ip)
+    _event("bridge", "opened")
 
     s_reader: Optional[asyncio.StreamReader] = None
     s_writer: Optional[asyncio.StreamWriter] = None
@@ -2231,8 +2246,8 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
         await asyncio.gather(*pending, return_exceptions=True)
     except WebSocketDisconnect:
         pass
-    except Exception as exc:
-        logger.info("WS bridge error for slot %s: %s", slot_id, exc)
+    except Exception:
+        _event("bridge", "failed", logging.WARNING)
     finally:
         if websocket in rt.websockets:
             rt.websockets.remove(websocket)
@@ -2249,7 +2264,7 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
             await websocket.close()
         except Exception:
             pass
-        logger.info("WS bridge closed for slot %s", slot_id)
+        _event("bridge", "closed")
 
 
 @app.websocket("/ws/terminal/{fwd_id}")

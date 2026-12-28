@@ -14,4 +14,4 @@ chown -R relay:relay /home/relay/.ssh
 /usr/sbin/sshd -t -f /usr/local/etc/sshd_config
 /usr/sbin/sshd -f /usr/local/etc/sshd_config
 
-exec uvicorn app:app --host 0.0.0.0 --port 8080 --proxy-headers --forwarded-allow-ips="*"
+exec uvicorn app:app --host 0.0.0.0 --port 8080 --proxy-headers --forwarded-allow-ips="*" --no-access-log --log-level warning

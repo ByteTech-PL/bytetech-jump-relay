@@ -80,7 +80,7 @@ Local Ports on Your Host (127.0.0.1 only)
 ```powershell
 docker compose pull
 docker compose up -d
-docker logs bytetech-jump-relay
+docker compose ps
 ```
 *(To build locally from source: `docker compose up -d --build`.)*
 
@@ -94,7 +94,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:14000-14049:14000-14049 `
   szqub/bytetech-jump-relay:2.4.2
 
-docker logs bytetech-jump-relay
+docker ps --filter name=bytetech-jump-relay
 ```
 
 ### Configuration (`.env`, optional)
@@ -102,17 +102,17 @@ Copy `.env.example` to `.env` to override defaults:
 
 | Variable | Default | Description |
 |---|---|---|
-| `RELAY_UI_PASSWORD` | random (printed once on boot) | Operator password for the Web UI |
+| `RELAY_UI_PASSWORD` | random, stored in `/run/relay/ui-password` | Operator password for the Web UI |
 | `ENABLE_CLOUDFLARED` | `true` | Automatically start an ephemeral `*.trycloudflare.com` tunnel |
 | `SESSION_SECRET` | random (`/data/.session_secret`) | Secret used to sign session cookies |
 
-> **Note:** If `RELAY_UI_PASSWORD` is left empty, a random password is generated at startup and logged once in `docker logs bytetech-jump-relay`. Each container recreate starts a new random `*.trycloudflare.com` hostname (DNS propagation in Cloudflare typically takes a few to ~30 seconds).
+Set `RELAY_UI_PASSWORD` before starting the container. If left empty, each start creates a new password in `/run/relay/ui-password`, readable only by the container administrator (0600). Read it privately or set a persistent value in the local `.env` and recreate the container. Keep this file out of diagnostics. Allow time for DNS propagation when the Quick Tunnel address changes.
 
 ---
 
 ## 3. Operator Workflow
 
-1. Open **`http://127.0.0.1:8090`** (or the `https://<random>.trycloudflare.com` URL from container logs) and sign in.
+1. Open **`http://127.0.0.1:8090`** and sign in. The dashboard shows the current Quick Tunnel address.
 2. In **Sloty tuneli**, enter an optional label (e.g. `Client-DC01`) and click **`+ Nowy slot`**.
 3. Use the **`Windows (PS)` / `Linux / macOS`** toggle on the slot card and copy the one-liner:
    - **Windows (PowerShell, ideally Administrator):**

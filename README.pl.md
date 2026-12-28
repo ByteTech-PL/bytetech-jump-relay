@@ -80,7 +80,7 @@ Porty na Twoim hoście (wyłącznie 127.0.0.1)
 ```powershell
 docker compose pull
 docker compose up -d
-docker logs bytetech-jump-relay
+docker compose ps
 ```
 *(Aby zbudować lokalnie ze źródeł: `docker compose up -d --build`.)*
 
@@ -94,7 +94,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:14000-14049:14000-14049 `
   szqub/bytetech-jump-relay:2.4.2
 
-docker logs bytetech-jump-relay
+docker ps --filter name=bytetech-jump-relay
 ```
 
 ### Konfiguracja (`.env`, opcjonalna)
@@ -102,17 +102,17 @@ Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
 
 | Zmienna | Domyślnie | Opis |
 |---|---|---|
-| `RELAY_UI_PASSWORD` | losowe (w logu przy starcie) | Hasło operatora do panelu WWW |
+| `RELAY_UI_PASSWORD` | losowe, w pliku `/run/relay/ui-password` | Hasło operatora do panelu WWW |
 | `ENABLE_CLOUDFLARED` | `true` | Automatyczny start tymczasowego tunelu `*.trycloudflare.com` |
 | `SESSION_SECRET` | losowy w `/data/.session_secret` | Sekret do podpisywania sesyjnych cookies |
 
-> **Uwaga:** jeśli nie podasz `RELAY_UI_PASSWORD`, kontener przy pierwszym starcie wygeneruje losowe hasło i wypisze je raz w `docker logs bytetech-jump-relay`. W trybie `cloudflared` każdy restart/odtworzenie kontenera tworzy nową losową subdomenę `*.trycloudflare.com` (propagacja DNS w Cloudflare zajmuje zwykle kilka–kilkadziesiąt sekund).
+Ustaw `RELAY_UI_PASSWORD` przed uruchomieniem kontenera. Jeśli zostawisz je puste, przy każdym starcie aplikacja zapisze nowe hasło w pliku `/run/relay/ui-password` dostępnym tylko dla administratora kontenera (0600). Odczytaj je prywatnie lub ustaw stałą wartość w lokalnym `.env` i odtwórz kontener. Nie dołączaj pliku do diagnostyki. Po zmianie adresu Quick Tunnel poczekaj na propagację DNS.
 
 ---
 
 ## 3. Praca z panelem operatora
 
-1. Otwórz **`http://127.0.0.1:8090`** (lub tymczasowy link `https://<losowy>.trycloudflare.com` z logów) i zaloguj się hasłem operatora.
+1. Otwórz **`http://127.0.0.1:8090`** i zaloguj się hasłem operatora. Bieżący adres Quick Tunnel znajdziesz w panelu.
 2. W sekcji **Sloty tuneli** wpisz opcjonalną etykietę (np. `Klient-DC01`) i kliknij **`+ Nowy slot`**.
 3. Wybierz zakładkę **`Windows (PS)` / `Linux / macOS`** na karcie slotu i skopiuj gotowy 1-liner:
    - **Windows (PowerShell, najlepiej jako Administrator):**
