@@ -208,6 +208,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ## 7. Bezpieczeństwo
 
+**Konsola SSH w przeglądarce.** Wybierz SSH, zapisz cel i otwórz edycję. Poproś administratora hosta o odcisk klucza serwera w formacie OpenSSH `SHA256:` niezależnym kanałem. Wklej go dla wskazanego hosta i portu. Konsola sprawdza odcisk przed logowaniem. Brak lub zmiana klucza zatrzyma połączenie. Po rotacji potwierdź nowy odcisk niezależnie i zastąp stary. Puste pole usuwa zaufanie. Każde przekierowanie ma własne wpisy dla portów. Zmiana hosta lub slotu je usuwa. Dotychczasowe wpisy i nowo zaimportowane profile wymagają rejestracji.
+
 - **Brak powłoki dla konta tunelu:** użytkownik `relay` w kontenerze ma `ForceCommand /sbin/nologin`, `PermitTTY no`, `PasswordAuthentication no`, `PermitOpen none` — służy wyłącznie do przekierowań wstecznych (`AllowTcpForwarding remote`).
 - **Odblokowany rekord `/etc/shadow` (`*`):** wymagany przez OpenSSH 10.x z `UsePAM no`, aby uwierzytelnianie kluczem publicznym działało poprawnie (hasło nadal jest całkowicie wyłączone).
 - **Izolacja slotów przez `permitlisten`:** każdy slot dostaje osobną parę kluczy **Ed25519** oraz ograniczenie `no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc,permitlisten="0.0.0.0:<port>"` wyłącznie na własne 4 porty — klucz jednego slotu nie może zająć portów innego.

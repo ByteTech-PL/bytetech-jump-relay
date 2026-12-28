@@ -7,7 +7,7 @@ import secrets
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from fastapi import HTTPException
@@ -45,6 +45,75 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
             return {"type": "http.request", "body": json.dumps(args).encode()}
         req = Request({"type": "http", "headers": [(b"content-type", b"application/json")]}, receive)
         return await self.app.api_edit_forward(self.fid, req)
+
+    async def test_host_trust_stays_local_to_one_destination(self):
+        pin = "SHA256:" + "A" * 43
+        replacement = "SHA256:" + "B" * 42 + "E"
+        for invalid in ("not-a-pin", "SHA256:" + "A" * 42 + "B"):
+            with self.assertRaises(HTTPException):
+                await self.update(revision=0, ssh_fingerprint=invalid)
+        await self.update(revision=0, ssh_fingerprint=pin)
+        trust = self.app.host_trust
+        self.assertEqual(trust.current(self.fwd), pin)
+        self.assertNotIn(pin, self.app._profile_snapshot().model_dump_json())
+        reloaded = self.app.RelayState()
+        reloaded.load()
+        self.assertEqual(trust.current(reloaded.forwards[self.fid]), pin)
+        await self.update(revision=1, active=1)
+        self.assertEqual(trust.current(self.fwd), "")
+        await self.update(revision=2, active=2)
+        self.assertEqual(trust.current(self.fwd), pin)
+        await self.update(revision=3, ssh_fingerprint=replacement)
+        self.assertEqual(trust.current(self.fwd), replacement)
+        with self.assertRaises(HTTPException):
+            await self.update(revision=4, target_host="other.invalid", clear_password=True,
+                              ssh_fingerprint=pin)
+        await self.update(revision=4, target_host="other.invalid", clear_password=True)
+        self.assertEqual(trust.current(self.fwd), "")
+        await self.update(revision=5, ssh_fingerprint=pin)
+        await self.update(revision=6, ssh_fingerprint="")
+        self.assertEqual(trust.current(self.fwd), "")
+
+    async def test_ssh_trust_does_not_move_with_port_or_slot(self):
+        pin = "SHA256:" + "A" * 43
+        await self.update(revision=0, ssh_fingerprint=pin)
+        services = profiles.services_for(self.fwd).model_dump()
+        services["services"][2]["port"] = 2223
+        await self.update(revision=1, service_list=services)
+        self.assertEqual(self.fwd["ssh_pins"], {})
+        await self.update(revision=2, ssh_fingerprint=pin)
+        other = "0022bbcc"
+        self.app.STATE.slots[other] = dict(id=other, label="Other", status="waiting", slot_index=1)
+        await self.update(revision=3, slot_id=other, clear_password=True)
+        self.assertEqual(self.fwd["ssh_pins"], {})
+
+    async def test_ssh_verification_precedes_authentication(self):
+        pin = "SHA256:" + "A" * 43
+        async def open_console(offered):
+            ws = AsyncMock()
+            ws.query_params = {"lang": "en"}
+            ws.receive_text.return_value = "{}"
+            with patch.object(self.app, "_is_ws_authenticated", return_value=True), \
+                    patch.object(self.app.paramiko, "SSHClient") as factory:
+                client = factory.return_value
+                authenticated = Mock()
+
+                def connect(**options):
+                    policy = client.set_missing_host_key_policy.call_args.args[0]
+                    policy.missing_host_key(client, "local.invalid", Mock(fingerprint=offered))
+                    authenticated()
+                    raise OSError("fixture stopped after host verification")
+
+                client.connect.side_effect = connect
+                await self.app.ws_terminal(ws, self.fid)
+                if factory.called:
+                    client.close.assert_called_once()
+                return factory.called, authenticated.called
+
+        self.assertEqual(await open_console(pin), (False, False))
+        await self.update(revision=0, ssh_fingerprint=pin)
+        self.assertEqual(await open_console("SHA256:" + "B" * 42 + "E"), (True, False))
+        self.assertEqual(await open_console(pin), (True, True))
 
     async def test_password_lifecycle_and_port(self):
         new = secrets.token_urlsafe(18)

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
+import host_trust
 import profiles
 from cryptography.exceptions import InvalidTag
 import httpx
@@ -1214,6 +1215,7 @@ async def api_list_forwards(request: Request) -> Dict[str, Any]:
                 "target_port": fwd["target_port"],
                 "local_port": fwd["local_port"],
                 "proto": fwd["proto"],
+                "ssh_fingerprint": host_trust.current(fwd),
                 "username": username,
                 "has_password": bool(rt.password),
                 "running": running,
@@ -1307,6 +1309,7 @@ class ForwardPatch(profiles.Checked):
     username: Optional[str] = Field(default=None, max_length=128)
     password: Optional[str] = Field(default=None, max_length=256, repr=False)
     clear_password: bool = False
+    ssh_fingerprint: Optional[str] = Field(default=None, max_length=50)
     service_list: Optional[profiles.ServiceList] = None
     active: Optional[int] = Field(default=None, ge=0, lt=profiles.MAX_SERVICES)
 
@@ -1356,11 +1359,15 @@ async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
             raise HTTPException(409, "edit_password")
         route_changed = (sid, host, service.proto, service.port) != (
             fwd["slot_id"], fwd["target_host"], fwd["proto"], fwd["target_port"])
-        if route_changed and rt.active_conns:
+        if (route_changed or body.ssh_fingerprint is not None) and rt.active_conns:
             raise HTTPException(409, "edit_busy")
+        try:
+            pins = host_trust.updated(fwd, sid, host, selected, body.ssh_fingerprint)
+        except ValueError:
+            raise HTTPException(400, "edit_ssh_pin") from None
         previous = fwd.copy()
         fwd.update(slot_id=sid, target_host=host, label=label, username=user,
-                   proto=service.proto, target_port=service.port,
+                   proto=service.proto, target_port=service.port, ssh_pins=pins,
                    service_list=selected.model_dump(), revision=body.revision + 1)
         try:
             STATE.save()
@@ -2281,6 +2288,7 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
     proto = fwd.get("proto", "ssh")
     local_port = int(fwd["local_port"])
     target_host = fwd.get("target_host", "host")
+    revision = fwd.get("revision", 0)
 
     english = websocket.query_params.get("lang") == "en"
     await websocket.accept()
@@ -2291,6 +2299,9 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         await websocket.close(code=4000, reason="Invalid handshake")
         return
 
+    if STATE.forwards.get(fwd_id) is not fwd or revision != fwd.get("revision", 0):
+        await websocket.close(code=4409, reason="Destination changed")
+        return
     cols = max(20, min(300, int(init.get("cols") or 120)))
     rows = max(10, min(120, int(init.get("rows") or 32)))
     username = (init.get("username") or fwd.get("username") or "").strip()
@@ -2302,23 +2313,30 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         return
 
     if proto == "ssh":
+        pin = host_trust.current(fwd)
+
         def _connect_ssh() -> Tuple[paramiko.SSHClient, paramiko.Channel]:
+            policy = host_trust.PinnedHost(pin)
             client = paramiko.SSHClient()
-            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            client.connect(
-                hostname="127.0.0.1",
-                port=local_port,
-                username=username,
-                password=password,
-                look_for_keys=False,
-                allow_agent=False,
-                timeout=10,
-                banner_timeout=10,
-                auth_timeout=10,
-            )
-            chan = client.invoke_shell(term="xterm-256color", width=cols, height=rows)
-            chan.settimeout(0.05)
-            return client, chan
+            try:
+                client.set_missing_host_key_policy(policy)
+                client.connect(
+                    hostname="127.0.0.1",
+                    port=local_port,
+                    username=username,
+                    password=password,
+                    look_for_keys=False,
+                    allow_agent=False,
+                    timeout=10,
+                    banner_timeout=10,
+                    auth_timeout=10,
+                )
+                chan = client.invoke_shell(term="xterm-256color", width=cols, height=rows)
+                chan.settimeout(0.05)
+                return client, chan
+            except Exception:
+                client.close()
+                raise
 
         ssh_client: Optional[paramiko.SSHClient] = None
         ssh_chan: Optional[paramiko.Channel] = None
@@ -2371,6 +2389,10 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
                 stop_evt.set()
 
             await asyncio.gather(pump_ssh_to_ws(), pump_ws_to_ssh(), return_exceptions=True)
+        except host_trust.UntrustedHost:
+            message = ("SSH host key missing or changed. Verify the fingerprint in Edit."
+                       if english else "Brak klucza SSH lub klucz uległ zmianie. Sprawdź odcisk w edycji hosta.")
+            await websocket.send_text(json.dumps({"type": "out", "data": message + "\r\n"}))
         except Exception as exc:
             try:
                 await websocket.send_text(

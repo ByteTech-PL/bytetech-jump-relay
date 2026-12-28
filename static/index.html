@@ -282,6 +282,12 @@
         </label>
         <label class="edit-clear"><input type="checkbox" id="edit-clear">Usuń zapisane hasło</label>
       </div>
+      <label id="edit-trust" class="bt-field" hidden>
+        <span class="bt-field__label" id="edit-key-target"></span>
+        <input id="edit-fingerprint" class="bt-input" autocomplete="off" spellcheck="false"
+               aria-describedby="edit-key-hint" maxlength="50" placeholder="SHA256:…">
+        <span id="edit-key-hint" class="bt-field__hint"></span>
+      </label>
       <div class="edit-heading"><h3>Usługi i porty</h3>
         <button type="button" class="btn btn-ghost btn-sm" id="add-service">+ Własna usługa</button>
       </div>

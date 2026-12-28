@@ -208,6 +208,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ## 7. Security Model
 
+**Browser SSH console.** Select SSH, save the destination, then open Edit. Obtain the OpenSSH `SHA256:` fingerprint of the server host key from its administrator through an independent channel. Paste it for the displayed host and port. The console checks it before login. An unknown or changed key stops the connection. For rotation, verify the replacement independently before editing it. Empty the field to remove trust. Each forward keeps its own trusted ports. Moving to a different host or slot clears them. Existing entries and newly imported profiles need registration.
+
 - **No shell access for the tunnel user:** `relay` is locked with `ForceCommand /sbin/nologin`, `PermitTTY no`, `PasswordAuthentication no`, and `PermitOpen none` — reverse forwarding only (`AllowTcpForwarding remote`).
 - **Unlocked `/etc/shadow` field (`*`):** required by OpenSSH 10.x with `UsePAM no` so public-key authentication works properly (password login remains disabled).
 - **Per-slot isolation with `permitlisten`:** every slot gets its own **Ed25519** keypair and `no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc,permitlisten="0.0.0.0:<port>"` scoped strictly to its 4 assigned ports.

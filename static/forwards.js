@@ -95,8 +95,11 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     if (f.slot_status !== "revoked") {
       actions.push(button("command","client",t("Kopiuj komendę klienta","Copy client command")));
       actions.push(button("probe","probe-fwd",t("Test połączenia","Test connection")));
-      if (["ssh","winrm"].includes(f.proto)) {
-        actions.push(button("console","open-term",t("Konsola","Console"),"bt-tool--primary"));
+      if (f.proto === "ssh" && !f.ssh_fingerprint) {
+        actions.push(button("console","trust-ssh",t("Ustaw odcisk klucza SSH","Register SSH fingerprint"),"bt-tool--primary"));
+      } else if (["ssh","winrm"].includes(f.proto)) {
+        const label = f.proto === "ssh" ? t("Konsola SSH · zapisany odcisk", "SSH console · fingerprint saved") : t("Konsola","Console");
+        actions.push(button("console","open-term",label,"bt-tool--primary"));
       } else if (f.proto === "rdp") {
         actions.push(link("download","/api/forwards/" + id + "/rdp",t("Pobierz plik RDP","Download RDP file")));
       } else if (["http","https"].includes(f.proto)) {
@@ -290,6 +293,14 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     fields("label").value = f.label;
     fields("user").value = f.username || "";
     fields("host").value = f.target_host;
+    fields("trust").hidden = f.proto !== "ssh";
+    fields("fingerprint").value = f.ssh_fingerprint || "";
+    const host = f.target_host.includes(":") ? "[" + f.target_host + "]" : f.target_host;
+    fields("key-target").textContent = "SSH · " + host + ":" + f.target_port;
+    fields("key-hint").textContent = t(
+      "Wklej odcisk SHA256 od administratora hosta. Puste pole wyłącza konsolę SSH. Zmianę celu zapisz osobno.",
+      "Paste the SHA256 fingerprint from the host administrator. Leave blank to disable the SSH console. Save destination changes separately."
+    );
     fields("clear").disabled = !f.has_password;
     fields("password").disabled = false;
     fields("password").placeholder = f.has_password
@@ -314,6 +325,7 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       edit_slot:["Slot nie jest aktywny.", "Slot not active."],
       edit_input:["Sprawdź host, porty i unikalne nazwy usług.", "Check the host, ports and unique service names."],
       edit_password:["Zmieniasz host, slot lub login. Podaj nowe hasło lub zaznacz usunięcie dotychczasowego.", "Host, slot or user changed. Enter a new password or remove the saved one."],
+      edit_ssh_pin:["Sprawdź odcisk SHA256. Zmianę celu zapisz osobno.", "Check the SHA256 fingerprint. Save destination changes separately."],
       edit_stale:["Wpis został zmieniony. Otwórz edytor ponownie.", "This entry changed. Reopen the editor."],
       edit_busy:["Zamknij aktywne połączenia przed zmianą celu.", "Close active connections before changing destinations."],
       edit_missing:["Wpis już nie istnieje.", "This entry no longer exists."],
@@ -342,7 +354,9 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     submit.disabled = true;
     fields("error").hidden = true;
     try {
+      const pin = fields("fingerprint").value.trim();
       await patch(f,{
+        ...(f.proto === "ssh" && pin !== (f.ssh_fingerprint || "") ? {ssh_fingerprint:pin} : {}),
         slot_id:fields("slot").value, label:fields("label").value.trim(),
         target_host:fields("host").value.trim(), username:fields("user").value.trim(),
         password:fields("password").value, clear_password:fields("clear").checked,
@@ -380,9 +394,13 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     } finally { select.disabled = false; }
   });
   tbody.addEventListener("click", e => {
-    const editButton = e.target.closest("[data-edit-fwd]");
-    const f = getForwards().find(v=>v.id === editButton?.dataset.editFwd);
-    if (f) edit(f);
+    const button = e.target.closest("[data-edit-fwd],[data-trust-ssh]");
+    const id = button?.dataset.editFwd || button?.dataset.trustSsh;
+    const f = getForwards().find(v=>v.id === id);
+    if (f) {
+      edit(f);
+      if (button.dataset.trustSsh) fields("fingerprint").focus();
+    }
     const copy = e.target.closest("[data-client]");
     const entry = getForwards().find(v=>v.id === copy?.dataset.client);
     if (entry) copyText(entry.client_cmd,t("Skopiowano komendę klienta","Client command copied"));
