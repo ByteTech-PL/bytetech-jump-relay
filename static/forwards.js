@@ -103,9 +103,14 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       } else if (f.proto === "rdp") {
         actions.push(link("download","/api/forwards/" + id + "/rdp",t("Pobierz plik RDP","Download RDP file")));
       } else if (["http","https"].includes(f.proto)) {
-        const title = t("Otwórz stronę w nowej karcie","Open website in a new tab");
-        actions.push(`<a class="bt-tool bt-tool--primary web-link" href="/proxy/${id}/"
-          target="_blank" rel="noopener noreferrer" ${hints(title)}>${icon("open")}WWW</a>`);
+        const title = t("Otwórz osobną stronę", "Open isolated website") + " · " + f.target_host + ":" + f.target_port;
+        if (f.website_available) {
+          actions.push(`<a class="bt-tool bt-tool--primary web-link" href="/proxy/${id}/"
+            target="_blank" rel="noopener noreferrer" ${hints(title)}>${icon("open")}WWW</a>`);
+        } else {
+          const note = t("Strona wymaga lokalnego panelu lub osobnej domeny HTTPS.", "Use the local dashboard or configure a separate HTTPS domain.");
+          actions.push(`<span class="bt-tool web-link" tabindex="0" aria-disabled="true" ${hints(note)}>WWW</span>`);
+        }
       }
       if (f.has_password && ["winrm","rdp"].includes(f.proto)) {
         actions.push(button("copy","quick-cmd", f.proto === "winrm"

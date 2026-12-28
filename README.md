@@ -105,6 +105,7 @@ Copy `.env.example` to `.env` to override defaults:
 | `RELAY_UI_PASSWORD` | random, stored in `/run/relay/ui-password` | Operator password for the Web UI |
 | `ENABLE_CLOUDFLARED` | `true` | Automatically start an ephemeral `*.trycloudflare.com` tunnel |
 | `RELAY_PUBLIC_URL` | Quick Tunnel address | Custom HTTPS origin without a path. Set with `ENABLE_CLOUDFLARED=false`. |
+| `RELAY_WEB_DOMAIN` | empty | Separate domain for remote website tabs. Requires wildcard DNS and TLS. |
 | `SESSION_SECRET` | random (`/data/.session_secret`) | Secret used to sign session cookies |
 
 Set `RELAY_UI_PASSWORD` before starting the container. If left empty, each start creates a new password in `/run/relay/ui-password`, readable only by the container administrator (0600). Read it privately or set a persistent value in the local `.env` and recreate the container. Keep this file out of diagnostics. Allow time for DNS propagation when the Quick Tunnel address changes.
@@ -165,7 +166,7 @@ The Slot 1 SOCKS5 port (`127.0.0.1:14000` and alias `127.0.0.1:11080`) forwards 
 ### Non-SOCKS5 Clients (RDP / WinRM / SSH to Other Hosts)
 Under **Service forwarding**, select the slot and enter a remote address. The label, username and password are optional.
 
-1. Choose **+ Add host**. Each row has one local port and one active service. The initial setting is RDP (3389). Switch to WinRM (5985), SSH (22), HTTP (80) or HTTPS (443) in the Service column. For web services, **WWW** opens the site through the relay proxy in a new tab. Only open trusted sites.
+1. Choose **+ Add host**. Each row has one local port and one active service. The initial setting is RDP (3389). Switch to WinRM (5985), SSH (22), HTTP (80) or HTTPS (443) in the Service column. For web services, **WWW** opens the site in a new tab with its own address.
 2. Select the pencil to change ports or add up to five named services. Close active connections before changing destinations. For simultaneous services, use separate entries.
    Saved custom services appear under **From other hosts** in other rows, including new ones. Selecting one copies only its name, protocol and port. Local names take precedence. Each copy can be edited independently and remains available while at least one active host has it.
 3. Leave the password blank to keep it or select the removal option. Changes to the host, slot or user require re-entering the password or removing it. Existing encrypted copies remain unchanged. Export a fresh profile after editing.
@@ -178,6 +179,14 @@ A standalone PowerShell/.NET alternative is also included in [`proxy-fwd.ps1`](p
 ```
 
 > **ICMP (`ping`):** SOCKS5 carries TCP only. To ping internal hosts, run `ping` inside a WinRM session on the slot host (`127.0.0.1:14002`).
+
+### Opening websites
+
+The local HTTP dashboard opens each tab under a distinct `*.localhost` name. Use a browser that resolves these names locally. The one-time link expires after 30 seconds. Each tab has its own 15-minute session. Reopen it from the dashboard after an edit, slot closure or sign-out.
+
+For a remote dashboard, configure `RELAY_PUBLIC_URL` and a separate `RELAY_WEB_DOMAIN` such as `sites.example.net`. Route `*.sites.example.net` through your trusted HTTPS reverse proxy to the same service, preserving Host and forwarding the HTTPS scheme. Keep the website domain separate from the dashboard and its parent. A single Quick Tunnel hostname cannot serve separate origins. Without this configuration the remote WWW control is unavailable.
+
+The relay keeps each site's cookies in memory for that session. Saved web credentials are used only over HTTPS with a verified certificate for the destination. Sites that require JavaScript access to cookies, external sign-in or redirects across hosts may require separate access.
 
 ---
 

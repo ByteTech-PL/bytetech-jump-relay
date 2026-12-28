@@ -870,9 +870,14 @@ def _error_detail(operation: str) -> dict:
     return {"code": "operation_failed", "reference": _event(operation, "failed", logging.ERROR)}
 
 
+WEB_VIEWS = websites.Views()
+
+
 @app.middleware("http")
 async def operator_errors(request: Request, call_next):
     try:
+        if websites.is_site(request.url.hostname or ""):
+            return await _serve_website(request)
         return await call_next(request)
     except Exception:
         return JSONResponse({"detail": _error_detail("request")}, status_code=500)
@@ -953,7 +958,9 @@ async def api_login(body: LoginBody, request: Request) -> JSONResponse:
 
 
 @app.post("/api/logout")
-async def api_logout() -> JSONResponse:
+async def api_logout(request: Request) -> JSONResponse:
+    _require_auth(request)
+    WEB_VIEWS.close(_view_owner(request))
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(key=SESSION_COOKIE, path="/")
     return resp
@@ -1282,6 +1289,7 @@ async def api_list_forwards(request: Request) -> Dict[str, Any]:
                 "local_port": fwd["local_port"],
                 "proto": fwd["proto"],
                 "ssh_fingerprint": host_trust.current(fwd),
+                "website_available": bool(websites.site_suffix(request, _client_origin())),
                 "username": username,
                 "has_password": bool(rt.password),
                 "running": running,
@@ -2530,28 +2538,44 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
     await websocket.close()
 
 
-async def _handle_http_proxy(fwd_id: str, path: str, request: Request) -> Response:
-    _require_auth(request)
-    fwd = STATE.forwards.get(fwd_id)
-    if not fwd:
-        raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
-    rt = STATE.fwd_rt.setdefault(fwd_id, ForwardRuntime())
-    proto = fwd.get("proto", "http")
-    if proto not in ("http", "https"):
-        raise HTTPException(status_code=400, detail="Proxy HTTP obsługuje tylko forwardy HTTP/HTTPS.")
+def _view_owner(request: Request) -> str:
+    # Only called after session authentication. Keep the signed cookie out of the web view.
+    session = SERIALIZER.loads(request.cookies[SESSION_COOKIE], max_age=SESSION_MAX_AGE)
+    return str(session["ts"])
+
+
+def _web_target(forward: Optional[dict]) -> bool:
+    return bool(forward and forward["proto"] in {"http", "https"} and
+                STATE.slots.get(forward["slot_id"], {}).get("status") not in {None, "revoked"})
+
+
+async def _serve_website(request: Request) -> Response:
+    view = WEB_VIEWS.get(request)
+    if view is None:
+        return Response("Open this site again from the dashboard.", status_code=410)
+    forward = STATE.forwards.get(view.forward_id)
+    if not _web_target(forward) or forward.get("revision", 0) != view.revision:
+        return Response(status_code=410)
+    reply = view.authorize(request)
+    if reply is not None:
+        return reply
+    if request.method not in {"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"}:
+        return Response(status_code=405)
+    raw = request.scope.get("raw_path") or quote(request.url.path).encode("ascii")
     query = request.scope.get("query_string", b"")
-    raw_path = b"/" + quote(path).encode("ascii") + (b"?" + query if query else b"")
+    path = raw + (b"?" + query if query else b"")
     try:
-        return await websites.Website().fetch(fwd, rt.password, request, raw_path, prefix=f"/proxy/{fwd_id}")
+        runtime = STATE.fwd_rt[view.forward_id]
+        return await view.website.fetch(forward.copy(), runtime.password, request, path)
     except Exception:
-        raise HTTPException(502, _error_detail("open_website")) from None
+        return JSONResponse({"detail": _error_detail("open_website")}, status_code=502)
 
 
-@app.api_route("/proxy/{fwd_id}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
-async def api_http_proxy_root(fwd_id: str, request: Request) -> Response:
-    return await _handle_http_proxy(fwd_id, "", request)
-
-
-@app.api_route("/proxy/{fwd_id}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
-async def api_http_proxy_path(fwd_id: str, path: str, request: Request) -> Response:
-    return await _handle_http_proxy(fwd_id, path, request)
+@app.get("/proxy/{fwd_id}")
+@app.get("/proxy/{fwd_id}/{path:path}")
+async def open_website(fwd_id: str, request: Request, path: str = "") -> Response:
+    _require_auth(request)
+    forward = STATE.forwards.get(fwd_id)
+    if not _web_target(forward):
+        raise HTTPException(404, "website_unavailable")
+    return WEB_VIEWS.start(request, forward, _client_origin(), _view_owner(request), path)

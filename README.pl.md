@@ -105,6 +105,7 @@ Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
 | `RELAY_UI_PASSWORD` | losowe, w pliku `/run/relay/ui-password` | Hasło operatora do panelu WWW |
 | `ENABLE_CLOUDFLARED` | `true` | Automatyczny start tymczasowego tunelu `*.trycloudflare.com` |
 | `RELAY_PUBLIC_URL` | adres Quick Tunnel | Własny adres HTTPS bez ścieżki dla klientów. Ustaw z `ENABLE_CLOUDFLARED=false`. |
+| `RELAY_WEB_DOMAIN` | puste | Osobna domena dla przekierowanych stron oglądanych zdalnie. Wymaga DNS i certyfikatu dla subdomen. |
 | `SESSION_SECRET` | losowy w `/data/.session_secret` | Sekret do podpisywania sesyjnych cookies |
 
 Ustaw `RELAY_UI_PASSWORD` przed uruchomieniem kontenera. Jeśli zostawisz je puste, przy każdym starcie aplikacja zapisze nowe hasło w pliku `/run/relay/ui-password` dostępnym tylko dla administratora kontenera (0600). Odczytaj je prywatnie lub ustaw stałą wartość w lokalnym `.env` i odtwórz kontener. Nie dołączaj pliku do diagnostyki. Po zmianie adresu Quick Tunnel poczekaj na propagację DNS.
@@ -165,7 +166,7 @@ Port SOCKS5 Slotu 1 (`127.0.0.1:14000` oraz alias `127.0.0.1:11080`) przekazuje 
 ### Inne hosty w sieci klienta bez obsługi SOCKS5 (RDP / WinRM / SSH)
 W sekcji **Forwarder usług** wybierz slot i podaj zdalny adres. Etykieta, login i hasło są opcjonalne.
 
-1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985), SSH (22), HTTP (80) lub HTTPS (443). Dla usług WWW link **WWW** otwiera stronę przez proxy w nowej karcie. Otwieraj tylko zaufane strony.
+1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985), SSH (22), HTTP (80) lub HTTPS (443). Dla usług WWW link **WWW** otwiera stronę w nowej karcie pod osobnym adresem.
 2. Wybierz ikonę ołówka. Możesz zmienić każdy port lub dodać do pięciu własnych usług. Zmiana celu wymaga zamknięcia aktywnych połączeń. Dla równoległych usług użyj osobnych wpisów.
    Zapisane usługi pojawią się w grupie **Z innych hostów** w pozostałych wierszach, także nowych. Wybór kopiuje tylko nazwę, protokół i port. Lokalne nazwy mają pierwszeństwo. Każdą kopię możesz edytować niezależnie. Usługa jest dostępna, dopóki ma ją przynajmniej jeden aktywny host.
 3. Puste pole hasła zachowuje wartość. Aby ją usunąć, zaznacz odpowiednią opcję. Zmiana hosta, slotu lub użytkownika wymaga ponownego podania hasła albo jego usunięcia. Poprzednie zaszyfrowane kopie pozostają bez zmian, więc po edycji wyeksportuj nowy profil.
@@ -178,6 +179,14 @@ Alternatywnie w repozytorium pozostawiony jest samodzielny skrypt [`proxy-fwd.ps
 ```
 
 > **ICMP (`ping`):** protokół SOCKS5 przenosi wyłącznie ruch TCP — do sprawdzania osiągalności ICMP użyj sesji WinRM bezpośrednio na hoście slotu (`127.0.0.1:14002`).
+
+### Otwieranie stron WWW
+
+Lokalny panel HTTP otwiera każdą kartę pod osobną nazwą w `*.localhost`. Użyj przeglądarki obsługującej te nazwy. Link przejściowy jest jednorazowy i wygasa po 30 sekundach. Karta ma własną sesję na 15 minut. Po edycji celu, zamknięciu slotu lub wylogowaniu otwórz stronę ponownie z panelu.
+
+Dla zdalnego panelu ustaw `RELAY_PUBLIC_URL` oraz oddzielną domenę `RELAY_WEB_DOMAIN`, np. `sites.example.net`. Skieruj `*.sites.example.net` przez zatwierdzony serwer HTTPS do tej samej usługi, zachowując nagłówek Host i przekazując schemat HTTPS. Nie używaj domeny nadrzędnej panelu. Pojedynczy adres Quick Tunnel nie obsługuje osobnych domen. Bez konfiguracji domeny przycisk WWW w zdalnym panelu jest niedostępny.
+
+Relay przechowuje ciasteczka każdej strony w pamięci na czas jej sesji. Zapisane dane logowania WWW są używane tylko przez HTTPS ze zweryfikowanym certyfikatem celu. Strony wymagające ciasteczek odczytywanych z JavaScript, zewnętrznego logowania lub przekierowania na inny host mogą wymagać osobnego dostępu.
 
 ---
 

@@ -55,11 +55,25 @@ async function check(browser) {
     assert.equal((await api("forwards")).forwards[1].target_port, port);
     await link.waitFor({state: port === 22 ? "detached" : "visible"});
     if (port === 80 && process.env.TEST_RELAY_WEBSITE) {
-      const tab = page.context().waitForEvent("page");
-      await link.click();
-      const site = await tab;
-      assert.equal(await site.locator("body").innerText(), process.env.TEST_RELAY_WEBSITE);
-      await site.close();
+      const hosts = new Set();
+      for (const open of [link, rows.first().locator(".web-link")]) {
+        const tab = page.context().waitForEvent("page", {timeout:6000});
+        await open.click();
+        const site = await tab;
+        site.setDefaultTimeout(6000);
+        await site.waitForURL(u => u.hostname.endsWith(".localhost") && u.pathname === "/");
+        assert.equal(await site.locator("body").innerText(), process.env.TEST_RELAY_WEBSITE);
+        const origin = new URL(site.url()).origin;
+        assert.notEqual(origin, url.origin);
+        assert.ok(!hosts.has(origin));
+        hosts.add(origin);
+        const names = (await page.context().cookies(site.url())).map(c => c.name);
+        assert.ok(!names.includes("bt_relay_session"));
+        assert.ok(names.includes("bt_website"));
+        assert.equal(await site.evaluate(() => window.opener === null), true);
+        await site.close();
+      }
+      assert.equal((await api("me")).authenticated, true);
     }
   }
   await target.locator("[data-trust-ssh]").click();
