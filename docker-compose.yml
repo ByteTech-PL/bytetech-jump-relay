@@ -7,6 +7,8 @@ services:
     env_file:
       - path: .env
         required: false
+    networks:
+      - relay_only
     ports:
       - "127.0.0.1:8090:8080"
       - "127.0.0.1:11080:14000"
@@ -17,3 +19,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+networks:
+  relay_only:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"

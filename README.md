@@ -86,7 +86,9 @@ docker compose ps
 
 ### Option B — `docker run`
 ```powershell
+docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 jump-relay-only
 docker run -d --name bytetech-jump-relay `
+  --network jump-relay-only `
   --restart unless-stopped `
   -e ENABLE_CLOUDFLARED=true `
   -p 127.0.0.1:8090:8080 `
@@ -96,6 +98,17 @@ docker run -d --name bytetech-jump-relay `
 
 docker ps --filter name=bytetech-jump-relay
 ```
+
+Create the standalone bridge once. Compose creates a dedicated bridge automatically. Use a Docker installation that enforces bridge isolation and loopback-only publishing (Docker Engine 28 or newer).
+
+| Source | Expected access |
+|---|---|
+| Operator on the Docker host | Dashboard and published ports through host loopback |
+| Authorized remote client | Assigned slot over a verified connection |
+| Other container | No direct access across the bridge |
+| Other LAN computer | No access to the host's local ports |
+
+Keep the relay off shared and host networks. Local processes and Docker administrators are privileged. Export an encrypted profile and keep the previous image and Compose file before upgrading. Recreating the container interrupts sessions. Check the dashboard and port bindings after recreation, then reconnect clients. If rollback is needed, restore the previous image while retaining network isolation.
 
 ### Configuration (`.env`, optional)
 Copy `.env.example` to `.env` to override defaults:

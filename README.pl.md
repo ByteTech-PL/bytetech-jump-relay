@@ -86,7 +86,9 @@ docker compose ps
 
 ### Opcja B — `docker run`
 ```powershell
+docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 jump-relay-only
 docker run -d --name bytetech-jump-relay `
+  --network jump-relay-only `
   --restart unless-stopped `
   -e ENABLE_CLOUDFLARED=true `
   -p 127.0.0.1:8090:8080 `
@@ -96,6 +98,17 @@ docker run -d --name bytetech-jump-relay `
 
 docker ps --filter name=bytetech-jump-relay
 ```
+
+Sieć dla wariantu z `docker run` utwórz raz. Compose tworzy własną sieć. Użyj Dockera obsługującego izolację sieci mostkowej i porty publikowane wyłącznie na adresie lokalnym (Docker Engine 28 lub nowszy).
+
+| Źródło | Oczekiwany dostęp |
+|---|---|
+| Operator na hoście Dockera | Panel i opublikowane porty przez lokalny adres hosta |
+| Zatwierdzony klient zdalny | Tylko przydzielony slot przez zweryfikowany kanał |
+| Inny kontener | Bez bezpośredniego dostępu przez most sieciowy |
+| Inny komputer w LAN | Bez dostępu do lokalnych portów hosta |
+
+Nie dołączaj usługi do współdzielonej sieci i nie korzystaj z trybu sieci hosta. Dostęp administratora Dockera i procesów lokalnych jest uprzywilejowany. Przed aktualizacją wyeksportuj zaszyfrowany profil i zachowaj poprzedni obraz oraz plik Compose. Odtworzenie kontenera przerywa sesje. Po odtworzeniu sprawdź stan panelu i powiązania portów, a następnie ponownie połącz klientów. W razie potrzeby przywróć poprzedni obraz, zachowując izolację sieci.
 
 ### Konfiguracja (`.env`, opcjonalna)
 Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
