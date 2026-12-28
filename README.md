@@ -4,7 +4,7 @@
 
 A self-contained, **multi-arch (`linux/amd64` & `linux/arm64`)** Docker container for fast, resilient **reverse SSH tunneling** from remote **Windows, Linux, and macOS** hosts behind NAT, nested RDP, or strict firewalls — **no Cloudflare account, no API keys, and zero third-party binaries on the target machine**.
 
-Version **2.4.2** includes an authenticated Web UI (**ByteTech Brand Kit v9 · HexShield C6 / NET**) with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
+Version **2.4.2** includes an authenticated Web UI with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
 
 - **Docker Hub:** `szqub/bytetech-jump-relay:2.4.2` *(multi-arch: `linux/amd64`, `linux/arm64`; legacy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Web UI:** `http://127.0.0.1:8090` and ephemeral HTTPS `https://<random>.trycloudflare.com`
@@ -244,7 +244,3 @@ Stopping the container terminates `cloudflared` and immediately closes the ephem
 ## License
 
 [MIT](LICENSE)
-
-## UI maintenance
-
-Use the ByteTech v9 design guide, tokens and operator panel reference. Run `node tools/sync-ui.mjs <kit-root> --check` to compare the bundled controls, frames and tokens. Omit `--check` to sync, then inspect the changes and test both languages.

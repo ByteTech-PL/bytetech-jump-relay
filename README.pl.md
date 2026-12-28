@@ -4,7 +4,7 @@
 
 Samodzielny, **wieloarchitekturowy (`linux/amd64` i `linux/arm64`)** kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów **Windows, Linux i macOS** stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API i bez pobierania binarek na maszynie docelowej**.
 
-Wersja **2.4.2** zawiera panel WWW chroniony logowaniem (branding **ByteTech Brand Kit v9 · HexShield C6 / NET**) z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
+Wersja **2.4.2** zawiera panel WWW chroniony logowaniem z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
 
 - **Docker Hub:** `szqub/bytetech-jump-relay:2.4.2` *(multi-arch: `linux/amd64`, `linux/arm64`; starszy alias: `szqub/reverse-ssh-relay-cf:latest`)*
 - **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
@@ -244,7 +244,3 @@ Zatrzymanie kontenera automatycznie kończy proces `cloudflared` i zamyka tymcza
 ## Licencja
 
 [MIT](LICENSE)
-
-## Utrzymanie interfejsu
-
-Stosuj kodeks designu ByteTech v9 i wzornik paneli operatora. Polecenie `node tools/sync-ui.mjs <katalog-kitu> --check` porównuje lokalne kontrolki, obramowania i tokeny ze wzorcem. Pomiń `--check`, aby je odświeżyć, przejrzyj zmiany i sprawdź oba języki.

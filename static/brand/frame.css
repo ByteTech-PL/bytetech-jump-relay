@@ -1,4 +1,3 @@
-/* C6 app frame. Load after tokens and the base controls. */
 .bt-mast,.bt-base {
   position:relative; isolation:isolate; color:var(--bt-white);
   --key:color-mix(in srgb,var(--bt-accent) 74%,white);
