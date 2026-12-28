@@ -394,12 +394,43 @@ def _require_auth(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Wymagane logowanie.")
 
 
+def _client_origin() -> str:
+    """Only operator configuration or the supervised tunnel can name a download host."""
+    value = (os.environ.get("RELAY_PUBLIC_URL") or STATE.cloudflared_url or "").rstrip("/")
+    if not re.fullmatch(r"https://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?", value):
+        return ""
+    try:
+        if urlparse(value).port == 0:
+            return ""
+    except ValueError:
+        return ""
+    return value.lower()
+
+
+def _download_slot(grant: str, request: Request) -> dict:
+    origin = _client_origin()
+    if not origin or request.url.scheme != "https" or str(request.base_url).rstrip("/").lower() != origin:
+        raise HTTPException(403, "verified_https_required")
+    try:
+        slot_id = SERIALIZER.loads(grant, salt="bt-slot-download", max_age=300)
+    except BadSignature:
+        raise HTTPException(401, "download_expired") from None
+    slot = STATE.slots.get(slot_id)
+    if not slot or slot.get("status") == "revoked":
+        raise HTTPException(401, "slot_inactive")
+    return slot
+
+
+def _relay_host_key() -> str:
+    # The container entrypoint creates the server host keys before starting the API.
+    parts = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text(encoding="ascii").split()
+    if len(parts) < 2 or parts[0] != "ssh-ed25519" or not re.fullmatch(r"[a-zA-Z0-9+/=]+", parts[1]):
+        raise HTTPException(503, "relay_identity_unavailable")
+    return "bt-jump-relay " + " ".join(parts[:2])
+
+
 def _public_base_url(request: Request) -> str:
-    if STATE.cloudflared_url:
-        return STATE.cloudflared_url.rstrip("/")
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    return f"{proto}://{host}".rstrip("/")
+    return _client_origin() or str(request.base_url).rstrip("/")
 
 
 def _client_ip_from_ws(ws: WebSocket) -> str:
@@ -499,14 +530,14 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
 
 
 def _build_ps_command(base_url: str, token: str) -> str:
-    return f'(curl.exe -sk "{base_url}/s/{token}") -join "`n" | iex'
+    return f'& {{ $client = curl.exe -q -fsS --proto "=https" --tlsv1.2 "{base_url}/s/{token}"; if ($LASTEXITCODE -eq 0) {{ $client -join "`n" | iex }} else {{ throw "Download failed. Check TLS and request a new link." }} }}'
 
 
 def _build_sh_command(base_url: str, token: str) -> str:
-    return f'curl -fsSLk "{base_url}/sh/{token}" | bash'
+    return f'(client=$(curl -q -fsS --proto "=https" --tlsv1.2 "{base_url}/sh/{token}") && printf "%s" "$client" | bash)'
 
 
-def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], base_url: str) -> Dict[str, Any]:
+def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]]) -> Dict[str, Any]:
     sid = slot["id"]
     rt = STATE.slot_rt.setdefault(sid, SlotRuntime())
     ports = slot["ports"]
@@ -527,11 +558,16 @@ def _serialize_slot(slot: Dict[str, Any], listening_map: Dict[int, List[int]], b
     if status == "online" and rt.connected_since:
         uptime_sec = max(0, int(now - rt.connected_since))
 
-    token = slot["token"]
-    script_url = f"{base_url}/s/{token}"
-    ps_cmd = _build_ps_command(base_url, token)
-    sh_script_url = f"{base_url}/sh/{token}"
-    sh_cmd = _build_sh_command(base_url, token)
+    origin = _client_origin()
+    if origin and status != "revoked":
+        # A dashboard-issued, short-lived download grant is distinct from a running slot.
+        grant = SERIALIZER.dumps(sid, salt="bt-slot-download")
+        script_url = f"{origin}/s/{grant}"
+        ps_cmd = _build_ps_command(origin, grant)
+        sh_script_url = f"{origin}/sh/{grant}"
+        sh_cmd = _build_sh_command(origin, grant)
+    else:
+        script_url = ps_cmd = sh_script_url = sh_cmd = ""
 
     return {
         "id": sid,
@@ -969,7 +1005,7 @@ async def api_list_slots(request: Request) -> Dict[str, Any]:
     listening_map = _get_listening_ports()
     base_url = _public_base_url(request)
     items = [
-        _serialize_slot(s, listening_map, base_url)
+        _serialize_slot(s, listening_map)
         for s in sorted(STATE.slots.values(), key=lambda x: x["slot_index"])
     ]
     return {"slots": items, "public_url": base_url}
@@ -1176,7 +1212,7 @@ async def api_create_slot(body: CreateSlotBody, request: Request) -> Dict[str, A
 
     listening_map = _get_listening_ports()
     return {
-        "slot": _serialize_slot(slot, listening_map, _public_base_url(request))
+        "slot": _serialize_slot(slot, listening_map)
     }
 
 
@@ -1541,27 +1577,25 @@ async def api_slot_alive(token: str) -> JSONResponse:
 
 @app.get("/s/{token}", response_class=PlainTextResponse)
 async def api_slot_script(token: str, request: Request) -> PlainTextResponse:
-    slot = _find_slot_by_token(token)
-    if not slot or slot.get("status") == "revoked":
-        return PlainTextResponse(
-            "Write-Host '[ByteTech Jump Relay] Slot zakonczony (KILL) lub nieprawidlowy token.' -ForegroundColor Red\n",
-            status_code=401,
-        )
-
-    base_url = _public_base_url(request)
+    slot = _download_slot(token, request)
+    base_url = _client_origin()
     parsed = urlparse(base_url)
-    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_scheme = "wss"
+    relay_identity = _relay_host_key()
     ws_url = f"{ws_scheme}://{parsed.netloc}/ws/{slot['id']}?token={slot['token']}"
     alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
     ports = slot["ports"]
     sid = slot["id"]
-    label_safe = (slot.get("label") or f"Slot {slot['slot_index'] + 1}").replace("'", "''")
+    label_safe = " ".join((slot.get("label") or f"Slot {slot['slot_index'] + 1}").splitlines()).replace("'", "''")
     priv_key = slot["private_key"].replace("\r\n", "\n").strip() + "\n"
 
     # Build classic C# 5 code compatible with both Windows PowerShell 5.1 and PowerShell 7+
     ps_script = f"""# ByteTech Jump Relay - Slot: {label_safe} ({sid})
 # Zero-.exe PowerShell + built-in ssh.exe over WSS (TLS 1.2+)
 $ErrorActionPreference = 'Stop'
+if ([System.Net.ServicePointManager]::ServerCertificateValidationCallback -or ('BtWssTcpProxy' -as [type])) {{
+    throw 'Start a fresh PowerShell process using the system certificate policy.'
+}}
 
 # Force TLS 1.2+ (fixes older Windows Server PS 5.1 default TLS 1.0)
 try {{
@@ -1618,24 +1652,11 @@ if ($IsAdmin) {{
 # Helper: check whether slot is still alive (returns $false on HTTP 401 KILL)
 function Test-BtSlotAlive {{
     param([string]$Url)
-    try {{
-        $code = & curl.exe -sk -o NUL -w "%{{http_code}}" --max-time 8 $Url 2>$null
-        if ($LASTEXITCODE -eq 0 -and $code -eq '401') {{
-            return $false
-        }}
-        if ($LASTEXITCODE -eq 0 -and $code -eq '200') {{
-            return $true
-        }}
-    }} catch {{}}
-    try {{
-        $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
-        return ($resp.StatusCode -eq 200)
-    }} catch {{
-        if ($_.Exception.Response -and ([int]$_.Exception.Response.StatusCode -eq 401)) {{
-            return $false
-        }}
-        return $true
+    $code = & curl.exe -q -s --proto '=https' --tlsv1.2 -o NUL -w "%{{http_code}}" --max-time 8 $Url 2>$null
+    if ($LASTEXITCODE -in 51,58,60,77,82,83,90,91) {{
+        throw 'TLS verification failed. Check the hostname and the approved certificate authority.'
     }}
+    return ($code -ne '401')
 }}
 
 # Compile classic C# 5 WebSocket <-> TCP loopback proxy (PS 5.1 & PS 7 compatible)
@@ -1644,10 +1665,8 @@ if (-not ('BtWssTcpProxy' -as [type])) {{
 using System;
 using System.IO;
 using System.Net;
-using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -1684,10 +1703,6 @@ public class BtWssTcpProxy : IDisposable
                     ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | (SecurityProtocolType)12288;
                 }}
                 catch {{ }}
-                ServicePointManager.ServerCertificateValidationCallback = delegate(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e)
-                {{
-                    return true;
-                }};
             }}
             catch {{ }}
             _tlsConfigured = true;
@@ -1712,7 +1727,7 @@ public class BtWssTcpProxy : IDisposable
             {{
                 if (!_cts.IsCancellationRequested)
                 {{
-                    Console.WriteLine("[BtWssTcpProxy] Accept error: " + ex.Message);
+                    Console.WriteLine("[BtWssTcpProxy] Could not accept connection.");
                 }}
                 if (client != null) {{ try {{ client.Close(); }} catch {{ }} }}
             }}
@@ -1748,11 +1763,7 @@ public class BtWssTcpProxy : IDisposable
         {{
             if (!_cts.IsCancellationRequested)
             {{
-                Console.WriteLine("[BtWssTcpProxy] WSS error: " + ex.GetType().Name + ": " + ex.Message);
-                if (ex.InnerException != null)
-                {{
-                    Console.WriteLine("[BtWssTcpProxy] Inner: " + ex.InnerException.Message);
-                }}
+                Console.WriteLine("[BtWssTcpProxy] Connection failed. Verify certificate trust and hostname.");
             }}
         }}
         finally
@@ -1812,6 +1823,7 @@ $Proxy = $null
 try {{
     # Write key as ASCII without BOM with LF line endings
     [System.IO.File]::WriteAllText($KeyPath, $KeyMaterial, (New-Object System.Text.ASCIIEncoding))
+    [System.IO.File]::WriteAllText($KhPath, '{relay_identity}', (New-Object System.Text.ASCIIEncoding))
     $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     & icacls.exe $KeyPath /inheritance:r /grant:r "${{Me}}:(R)" | Out-Null
 
@@ -1834,7 +1846,7 @@ try {{
         & $SshCmd.Source -N -i $KeyPath `
             -o BatchMode=yes `
             -o ExitOnForwardFailure=yes `
-            -o StrictHostKeyChecking=no `
+            -o StrictHostKeyChecking=yes -o HostKeyAlias=bt-jump-relay -o HostKeyAlgorithms=ssh-ed25519 `
             -o "UserKnownHostsFile=$KhPath" `
             -o ServerAliveInterval=10 `
             -o ServerAliveCountMax=2 `
@@ -1870,7 +1882,7 @@ finally {{
     Write-Host "[OK] Wyczyszczono klucz tymczasowy." -ForegroundColor DarkGray
 }}
 """
-    return PlainTextResponse(ps_script, media_type="text/plain; charset=utf-8")
+    return PlainTextResponse(ps_script, headers={"Cache-Control": "no-store"}, media_type="text/plain; charset=utf-8")
 
 
 SH_CLIENT_TEMPLATE = r"""#!/usr/bin/env bash
@@ -1921,6 +1933,7 @@ cat <<'__BT_KEY_EOF__' > "$KEY_PATH"
 __PRIV_KEY__
 __BT_KEY_EOF__
 chmod 600 "$KEY_PATH"
+printf '%s\n' '__RELAY_IDENTITY__' > "$KH_PATH"
 
 cat <<'__BT_PROXY_EOF__' > "$PROXY_PY"
 import base64
@@ -1963,34 +1976,26 @@ def _send_frame(sock, opcode, payload):
 
 def _open_ws(ws_url):
     parsed = urlparse(ws_url)
-    use_tls = parsed.scheme.lower() == "wss"
+    if parsed.scheme.lower() != "wss":
+        raise ValueError("Verified WSS required")
     host = parsed.hostname
-    port = parsed.port or (443 if use_tls else 80)
+    port = parsed.port or 443
     path = parsed.path or "/"
     if parsed.query:
         path = path + "?" + parsed.query
 
-    def connect_raw():
-        return socket.create_connection((host, port), timeout=15)
-
-    if use_tls:
-        ctx = ssl.create_default_context()
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        raw = connect_raw()
-        try:
-            sock = ctx.wrap_socket(raw, server_hostname=host)
-        except ssl.SSLCertVerificationError:
-            raw.close()
-            ctx_insecure = ssl._create_unverified_context()
-            ctx_insecure.minimum_version = ssl.TLSVersion.TLSv1_2
-            raw2 = connect_raw()
-            sock = ctx_insecure.wrap_socket(raw2, server_hostname=host)
-    else:
-        sock = connect_raw()
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    raw = socket.create_connection((host, port), timeout=15)
+    try:
+        sock = ctx.wrap_socket(raw, server_hostname=host)
+    except Exception:
+        raw.close()
+        raise
 
     sock.settimeout(15)
     key = base64.b64encode(os.urandom(16)).decode("ascii")
-    host_hdr = host if (use_tls and port == 443) or (not use_tls and port == 80) else f"{host}:{port}"
+    host_hdr = parsed.netloc
     req = (
         f"GET {path} HTTP/1.1\r\n"
         f"Host: {host_hdr}\r\n"
@@ -2078,8 +2083,8 @@ def main():
     ws_url = sys.argv[1]
     try:
         sock, buf = _open_ws(ws_url)
-    except Exception as exc:
-        sys.stderr.write(f"[ws_proxy] connect failed: {exc}\n")
+    except Exception:
+        sys.stderr.write("[ws_proxy] connection failed. Check certificate trust and hostname.\n")
         sys.exit(1)
 
     try:
@@ -2121,8 +2126,13 @@ if __name__ == "__main__":
 __BT_PROXY_EOF__
 
 slot_alive() {
-  local code
-  code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 8 "$ALIVE_URL" 2>/dev/null || echo '000')"
+  local code status=0
+  code="$(curl -q -s --proto '=https' --tlsv1.2 -o /dev/null -w '%{http_code}' --max-time 8 "$ALIVE_URL" 2>/dev/null)" || status=$?
+  case "$status" in
+    51|58|60|77|82|83|90|91)
+      printf '%s\n' 'TLS verification failed. Check hostname and certificate authority.' >&2
+      exit 1 ;;
+  esac
   if [ "$code" = "401" ]; then
     return 1
   fi
@@ -2147,7 +2157,7 @@ while true; do
   ssh -N -i "$KEY_PATH" \
     -o BatchMode=yes \
     -o ExitOnForwardFailure=yes \
-    -o StrictHostKeyChecking=no \
+    -o StrictHostKeyChecking=yes -o HostKeyAlias=bt-jump-relay -o HostKeyAlgorithms=ssh-ed25519 \
     -o "UserKnownHostsFile=$KH_PATH" \
     -o ServerAliveInterval=10 \
     -o ServerAliveCountMax=2 \
@@ -2181,21 +2191,16 @@ done
 
 @app.get("/sh/{token}", response_class=PlainTextResponse)
 async def api_slot_sh_script(token: str, request: Request) -> PlainTextResponse:
-    slot = _find_slot_by_token(token)
-    if not slot or slot.get("status") == "revoked":
-        return PlainTextResponse(
-            "printf '\\033[31m[ByteTech Jump Relay] Slot revoked (KILL) or invalid token.\\033[0m\\n' >&2\nexit 1\n",
-            status_code=401,
-        )
-
-    base_url = _public_base_url(request)
+    slot = _download_slot(token, request)
+    base_url = _client_origin()
     parsed = urlparse(base_url)
-    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_scheme = "wss"
+    relay_identity = _relay_host_key()
     ws_url = f"{ws_scheme}://{parsed.netloc}/ws/{slot['id']}?token={slot['token']}"
     alive_url = f"{base_url}/api/slot-alive/{slot['token']}"
     ports = slot["ports"]
     sid = slot["id"]
-    raw_label = slot.get("label") or f"Slot {slot['slot_index'] + 1}"
+    raw_label = " ".join((slot.get("label") or f"Slot {slot['slot_index'] + 1}").splitlines())
     label_sh = raw_label.replace("'", "'\"'\"'")
     priv_key = slot["private_key"].replace("\r\n", "\n").rstrip()
 
@@ -2209,9 +2214,10 @@ async def api_slot_sh_script(token: str, request: Request) -> PlainTextResponse:
         .replace("__PORT_RDP__", str(ports["rdp"]))
         .replace("__PORT_WINRM__", str(ports["winrm"]))
         .replace("__PORT_SSH__", str(ports["ssh"]))
+        .replace("__RELAY_IDENTITY__", relay_identity)
         .replace("__PRIV_KEY__", priv_key)
     )
-    return PlainTextResponse(script, media_type="text/plain; charset=utf-8")
+    return PlainTextResponse(script, headers={"Cache-Control": "no-store"}, media_type="text/plain; charset=utf-8")
 
 
 @app.websocket("/ws/{slot_id}")

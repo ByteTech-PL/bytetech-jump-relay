@@ -41,7 +41,7 @@ Docker Container: bytetech-jump-relay
   ├─ cloudflared (creates tunnel -> http://127.0.0.1:8080)
   ├─ FastAPI app.py (:8080)
   │    ├─ Authenticated Web UI (signed HttpOnly, SameSite=Lax cookie)
-  │    ├─ Client script generator /s/<token> + liveness endpoint /api/slot-alive/<token>
+  │    ├─ Client script generator /s/<grant> + liveness endpoint /api/slot-alive/<token>
   │    ├─ Binary WebSocket <-> TCP 127.0.0.1:2222 bridge
   │    ├─ Slot manager (Ed25519 keys, dynamic authorized_keys, remote KILL)
   │    └─ Built-in SOCKS5 forwarder (127.0.0.1:14032–14049)
@@ -55,14 +55,14 @@ Local Ports on Your Host (127.0.0.1 only)
   └─ 127.0.0.1:14032–14049   -> Built-in SOCKS5 -> local TCP port forwarder
 ```
 
-### What Happens on the Remote Linux / macOS Host (`/sh/<token>`)
+### What Happens on the Remote Linux / macOS Host (`/sh/<grant>`)
 1. Checks built-in `ssh`, `curl`, and `python3` (zero `pip` packages, zero external downloads).
 2. Creates a private temp directory (`mktemp -d`) with `trap cleanup EXIT INT TERM` that removes the temporary key, `known_hosts`, and proxy script on exit.
-3. Writes an embedded pure-stdlib **RFC 6455 WebSocket-over-TLS** `ProxyCommand` (`ws_proxy.py`, TLS 1.2+ with fallback for self-signed corporate proxies, handles `Ping`/`Pong` and `ssl.SSLSocket.pending()`).
+3. Writes an embedded pure-stdlib **RFC 6455 WebSocket-over-TLS** `ProxyCommand` (`ws_proxy.py`, TLS 1.2+ with certificate and hostname verification, handles `Ping`/`Pong` and `ssl.SSLSocket.pending()`).
 4. Detects OS (`uname -s`): on **macOS (`Darwin`)**, forwards **Screen Sharing / VNC (`127.0.0.1:5900`)** on the slot's `rdp` port; on **Linux**, forwards `127.0.0.1:3389`. Dynamic `SOCKS5`, `WinRM`, and `SSH` (`22`) are forwarded identically.
 5. Loops with auto-reconnect (3–15s backoff), checking `GET /api/slot-alive/<token>` — exits cleanly on `401` after remote **`KILL`**.
 
-### What Happens on the Remote Windows Host (`/s/<token>`)
+### What Happens on the Remote Windows Host (`/s/<grant>`)
 1. Forces **TLS 1.2+** (works around older Windows Server / PowerShell 5.1 defaulting to TLS 1.0).
 2. When running elevated (Administrator), checks/starts the **WinRM** service and sets `LocalAccountTokenFilterPolicy = 1` (enables WinRM for local administrator accounts).
 3. Compiles an in-memory **C# 5** `BtWssTcpProxy` class (compatible with both Windows PowerShell 5.1 and PowerShell 7+), bridging a local loopback port to `wss://<host>/ws/<slot_id>?token=<token>` via `ClientWebSocket`.
@@ -104,6 +104,7 @@ Copy `.env.example` to `.env` to override defaults:
 |---|---|---|
 | `RELAY_UI_PASSWORD` | random, stored in `/run/relay/ui-password` | Operator password for the Web UI |
 | `ENABLE_CLOUDFLARED` | `true` | Automatically start an ephemeral `*.trycloudflare.com` tunnel |
+| `RELAY_PUBLIC_URL` | Quick Tunnel address | Custom HTTPS origin without a path. Set with `ENABLE_CLOUDFLARED=false`. |
 | `SESSION_SECRET` | random (`/data/.session_secret`) | Secret used to sign session cookies |
 
 Set `RELAY_UI_PASSWORD` before starting the container. If left empty, each start creates a new password in `/run/relay/ui-password`, readable only by the container administrator (0600). Read it privately or set a persistent value in the local `.env` and recreate the container. Keep this file out of diagnostics. Allow time for DNS propagation when the Quick Tunnel address changes.
@@ -114,17 +115,8 @@ Set `RELAY_UI_PASSWORD` before starting the container. If left empty, each start
 
 1. Open **`http://127.0.0.1:8090`** and sign in. The dashboard shows the current Quick Tunnel address.
 2. In **Sloty tuneli**, enter an optional label (e.g. `Client-DC01`) and click **`+ Nowy slot`**.
-3. Use the **`Windows (PS)` / `Linux / macOS`** toggle on the slot card and copy the one-liner:
-   - **Windows (PowerShell, ideally Administrator):**
-     ```powershell
-     (curl.exe -sk "https://<random>.trycloudflare.com/s/<token>") -join "`n" | iex
-     ```
-     Using `curl.exe -sk` avoids TLS 1.0 and older CA bundle errors that `Invoke-RestMethod` can hit on Windows PowerShell 5.1.
-   - **Linux / macOS (Bash):**
-     ```bash
-     curl -fsSLk "https://<random>.trycloudflare.com/sh/<token>" | bash
-     ```
-     Uses only built-in `ssh`, `curl`, and `python3`. On macOS, the slot's `rdp` port automatically forwards Screen Sharing / VNC (`127.0.0.1:5900`).
+3. Choose the OS on the slot card. Copy the command from the signed-in dashboard. The download grant expires after five minutes. Copy a fresh command if it expires. Use a fresh PowerShell session on Windows. Linux and macOS require `ssh`, `curl` and `python3`.
+   Downloads and connections require HTTPS and WSS with a trusted certificate for the configured hostname. For a private CA, install the approved certificate in the trust stores used by the OS, curl and Python. Check the hostname and certificate chain on errors. The local HTTP dashboard alone cannot issue a client download.
 4. Within seconds the slot turns **`ONLINE`**, displaying client IP, uptime, `RX / TX` bytes, and live local ports (click any chip to copy `127.0.0.1:<port>`).
 5. To immediately revoke access (even if a terminal was left open on the remote host), click **`KILL`** on the slot (or **`Kill All`** in the top bar):
    - invalidates the slot token,
@@ -167,7 +159,7 @@ The Slot 1 SOCKS5 port (`127.0.0.1:14000` and alias `127.0.0.1:11080`) forwards 
 - **SSH clients (e.g. Electerm):** set Proxy to `socks5://127.0.0.1:11080` (or `14000`).
 - **Quick `curl.exe` test (remote DNS resolution):**
   ```powershell
-  curl.exe -k --socks5-hostname 127.0.0.1:11080 https://192.168.x.y
+  curl.exe --fail --socks5-hostname 127.0.0.1:11080 https://service.example.invalid
   ```
 
 ### Non-SOCKS5 Clients (RDP / WinRM / SSH to Other Hosts)
@@ -228,7 +220,7 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — slot lifecycle
 - `POST /api/slots/{id}/kill` / `POST /api/kill-all` — instant remote revocation
 - `GET /api/forwards` / `POST /api/forwards` / `PATCH /api/forwards/{id}` / `DELETE /api/forwards/{id}` — SOCKS5 port forwarder
-- `GET /s/{token}` / `GET /sh/{token}` — Windows PowerShell & Linux/macOS Bash client scripts
+- `GET /s/{grant}` / `GET /sh/{grant}` — Windows PowerShell & Linux/macOS Bash client scripts
 - `GET /api/slot-alive/{token}` — token liveness check (`200` / `401`)
 - `WS /ws/{slot_id}?token=...` — binary WebSocket ↔ `sshd` (`127.0.0.1:2222`) bridge
 

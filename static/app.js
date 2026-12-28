@@ -331,14 +331,16 @@
         const cmdHtml =
           s.status === "revoked"
             ? `<div class="cmd-box"><code class="muted">${t("Slot unieważniony (KILL) — klucz i token zostały cofnięte.", "Slot ended. The key and token have been revoked.")}</code></div>`
-            : `<div class="cmd-wrap">
+            : !activeCmd
+              ? `<div class="cmd-box"><code class="muted">${t("Pobranie klienta wymaga adresu HTTPS. Sprawdź tunel lub konfigurację.", "Client downloads require HTTPS. Check your tunnel or configuration.")}</code></div>`
+              : `<div class="cmd-wrap">
                  <div class="os-tabs" role="group" aria-label="System operacyjny klienta">
                    <button type="button" class="os-tab ${selectedOs === "win" ? "os-tab--active" : ""}" data-os="win" aria-pressed="${selectedOs === "win"}">Windows (PS)</button>
                    <button type="button" class="os-tab ${selectedOs === "unix" ? "os-tab--active" : ""}" data-os="unix" aria-pressed="${selectedOs === "unix"}">Linux / macOS</button>
                  </div>
                  <div class="cmd-box">
                    <code>${escHtml(activeCmd)}</code>
-                   <button type="button" class="btn btn-primary btn-xs" data-copy-cmd="${escHtml(s.id)}">${copyLabel}</button>
+                   <button type="button" class="btn btn-primary btn-xs" data-copy-cmd="${escHtml(s.id)}" title="${t("Ważne przez 5 minut", "Valid for 5 minutes")}">${copyLabel}</button>
                  </div>
                </div>`;
 

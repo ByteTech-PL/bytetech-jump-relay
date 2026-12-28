@@ -41,7 +41,7 @@ Kontener Docker: bytetech-jump-relay
   ├─ cloudflared (tworzy tunel -> http://127.0.0.1:8080)
   ├─ FastAPI app.py (:8080)
   │    ├─ Panel WWW z logowaniem (podpisane cookie HttpOnly, SameSite=Lax)
-  │    ├─ Generator skryptu klienta /s/<token> + kontrola /api/slot-alive/<token>
+  │    ├─ Generator skryptu klienta /s/<grant> + kontrola /api/slot-alive/<token>
   │    ├─ Mostek binarny WebSocket <-> TCP 127.0.0.1:2222
   │    ├─ Manager slotów (klucze Ed25519, dynamiczny authorized_keys, zdalny KILL)
   │    └─ Wbudowany forwarder SOCKS5 (127.0.0.1:14032–14049)
@@ -55,14 +55,14 @@ Porty na Twoim hoście (wyłącznie 127.0.0.1)
   └─ 127.0.0.1:14032–14049   -> Forwarder SOCKS5 -> wybrane IP:port za tunelem
 ```
 
-### Co dzieje się na zdalnym hoście Linux / macOS (`/sh/<token>`)
+### Co dzieje się na zdalnym hoście Linux / macOS (`/sh/<grant>`)
 1. Sprawdza obecność wbudowanych narzędzi `ssh`, `curl` i `python3` (zero pakietów `pip`, zero zewnętrznych binarek).
 2. Tworzy prywatny katalog tymczasowy (`mktemp -d`) z `trap cleanup EXIT INT TERM`, który po wyjściu kasuje klucz, `known_hosts` i skrypt proxy.
-3. Generuje w nim czyste stdlib proxy **RFC 6455 WebSocket over TLS** (`ws_proxy.py`, TLS 1.2+ z fallbackiem dla self-signed proxy, obsługa `Ping`/`Pong` oraz `ssl.SSLSocket.pending()`).
+3. Generuje w nim czyste stdlib proxy **RFC 6455 WebSocket over TLS** (`ws_proxy.py`, TLS 1.2+ z weryfikacją certyfikatu i nazwy hosta, obsługa `Ping`/`Pong` oraz `ssl.SSLSocket.pending()`).
 4. Wykrywa system (`uname -s`): na **macOS (`Darwin`)** na porcie `rdp` slotu przekierowuje **Screen Sharing / VNC (`127.0.0.1:5900`)**; na **Linuxie** `127.0.0.1:3389`. Dynamiczny `SOCKS5`, `WinRM` i `SSH` (`22`) działają tak samo.
 5. Działa w pętli auto-reconnect (backoff 3–15 s), sprawdzając `GET /api/slot-alive/<token>` — po zdalnym **`KILL`** (`401`) sam kończy pracę i sprząta pliki tymczasowe.
 
-### Co dzieje się po uruchomieniu 1-linera na Windowsie klienta (`/s/<token>`)
+### Co dzieje się po uruchomieniu 1-linera na Windowsie klienta (`/s/<grant>`)
 1. Skrypt wymusza **TLS 1.2+** (omija domyślny TLS 1.0 w starszych Windows Server / PowerShell 5.1).
 2. Jeśli działa z uprawnieniami Administratora, sprawdza/uruchamia usługę **WinRM** i ustawia `LocalAccountTokenFilterPolicy = 1` (umożliwia zdalny WinRM dla kont lokalnych).
 3. Kompiluje w pamięci klasę C# 5 **`BtWssTcpProxy`** (zgodną z PowerShell 5.1 i PowerShell 7+), która wystawia lokalny socket loopback i tuneluje strumień TCP przez `ClientWebSocket` do `wss://<host>/ws/<slot_id>?token=<token>`.
@@ -104,6 +104,7 @@ Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
 |---|---|---|
 | `RELAY_UI_PASSWORD` | losowe, w pliku `/run/relay/ui-password` | Hasło operatora do panelu WWW |
 | `ENABLE_CLOUDFLARED` | `true` | Automatyczny start tymczasowego tunelu `*.trycloudflare.com` |
+| `RELAY_PUBLIC_URL` | adres Quick Tunnel | Własny adres HTTPS bez ścieżki dla klientów. Ustaw z `ENABLE_CLOUDFLARED=false`. |
 | `SESSION_SECRET` | losowy w `/data/.session_secret` | Sekret do podpisywania sesyjnych cookies |
 
 Ustaw `RELAY_UI_PASSWORD` przed uruchomieniem kontenera. Jeśli zostawisz je puste, przy każdym starcie aplikacja zapisze nowe hasło w pliku `/run/relay/ui-password` dostępnym tylko dla administratora kontenera (0600). Odczytaj je prywatnie lub ustaw stałą wartość w lokalnym `.env` i odtwórz kontener. Nie dołączaj pliku do diagnostyki. Po zmianie adresu Quick Tunnel poczekaj na propagację DNS.
@@ -114,17 +115,8 @@ Ustaw `RELAY_UI_PASSWORD` przed uruchomieniem kontenera. Jeśli zostawisz je pus
 
 1. Otwórz **`http://127.0.0.1:8090`** i zaloguj się hasłem operatora. Bieżący adres Quick Tunnel znajdziesz w panelu.
 2. W sekcji **Sloty tuneli** wpisz opcjonalną etykietę (np. `Klient-DC01`) i kliknij **`+ Nowy slot`**.
-3. Wybierz zakładkę **`Windows (PS)` / `Linux / macOS`** na karcie slotu i skopiuj gotowy 1-liner:
-   - **Windows (PowerShell, najlepiej jako Administrator):**
-     ```powershell
-     (curl.exe -sk "https://<losowy>.trycloudflare.com/s/<token>") -join "`n" | iex
-     ```
-     Użycie `curl.exe -sk` omija błędy domyślnego TLS 1.0 i starych certyfikatów CA spotykane przy `irm` w Windows PowerShell 5.1.
-   - **Linux / macOS (Bash):**
-     ```bash
-     curl -fsSLk "https://<losowy>.trycloudflare.com/sh/<token>" | bash
-     ```
-     Korzysta wyłącznie ze standardowych `ssh`, `curl` i `python3`. Na macOS port `rdp` slotu automatycznie przekierowuje Screen Sharing / VNC (`127.0.0.1:5900`).
+3. Wybierz system na karcie slotu. Skopiuj polecenie z zalogowanego panelu. Uprawnienie do pobrania jest ważne 5 minut. Po upływie tego czasu skopiuj nowe polecenie. Na Windowsie użyj nowej sesji PowerShell. Na Linuxie i macOS są wymagane `ssh`, `curl` oraz `python3`.
+   Pobieranie i połączenie wymagają HTTPS oraz WSS z zaufanym certyfikatem dla właściwej nazwy. W sieci z prywatnym urzędem certyfikacji dodaj zatwierdzony certyfikat CA do magazynów zaufania systemu, curl i Pythona. Po błędzie sprawdź nazwę i łańcuch certyfikatów. Lokalny panel HTTP sam nie wystarcza do pobrania klienta.
 4. Po kilku sekundach slot zmieni status na **`ONLINE`**, pokazując IP źródłowe, uptime, transfer `RX / TX` i aktywne porty lokalne (kliknięcie kopiuje `127.0.0.1:<port>`).
 5. Aby natychmiast odciąć zdalnego klienta (również jeśli zostawiłeś okno otwarte na hoście klienta), kliknij **`KILL`** przy slocie (lub **`Kill All`** w górnym pasku):
    - unieważnia token slotu,
@@ -167,7 +159,7 @@ Port SOCKS5 Slotu 1 (`127.0.0.1:14000` oraz alias `127.0.0.1:11080`) przekazuje 
 - **Klient SSH / terminal (np. Electerm):** w ustawieniach Proxy wpisz `socks5://127.0.0.1:11080` (lub `14000`).
 - **Test `curl.exe` (DNS rozwiązywany po stronie zdalnego hosta):**
   ```powershell
-  curl.exe -k --socks5-hostname 127.0.0.1:11080 https://192.168.x.y
+  curl.exe --fail --socks5-hostname 127.0.0.1:11080 https://service.example.invalid
   ```
 
 ### Inne hosty w sieci klienta bez obsługi SOCKS5 (RDP / WinRM / SSH)
@@ -228,7 +220,7 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 - `GET /api/slots` / `POST /api/slots` / `DELETE /api/slots/{id}` — zarządzanie slotami
 - `POST /api/slots/{id}/kill` / `POST /api/kill-all` — natychmiastowe unieważnienie slotu/slotów
 - `GET /api/forwards` / `POST /api/forwards` / `PATCH /api/forwards/{id}` / `DELETE /api/forwards/{id}` — forwarder SOCKS5
-- `GET /s/{token}` / `GET /sh/{token}` — skrypty klienta dla Windows (PowerShell) oraz Linux/macOS (Bash)
+- `GET /s/{grant}` / `GET /sh/{grant}` — skrypty klienta dla Windows (PowerShell) oraz Linux/macOS (Bash)
 - `GET /api/slot-alive/{token}` — kontrola ważności tokenu (`200` / `401`)
 - `WS /ws/{slot_id}?token=...` — binarny mostek WebSocket ↔ `sshd` (`127.0.0.1:2222`)
 
