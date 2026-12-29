@@ -156,6 +156,40 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(approved.json(), {"archive": "fixture"})
                 seal.assert_called_once()
 
+    async def test_preview_and_restore_each_check_operator_before_unlocking(self):
+        origin = "http://127.0.0.1:8090"
+        transport = httpx.ASGITransport(app=self.app.app)
+        secret = secrets.token_urlsafe(24)
+        payload = {"passphrase": secret, "archive": "fixture", "mode": "unlock"}
+        operator = self.app.RAW_UI_PASSWORD
+        with patch.object(self.app, "OPERATOR_LIMITS", self.app.OperatorLimits()), \
+                patch.object(self.app.profiles, "unseal") as unseal, \
+                patch.object(self.app, "_restore_mode", return_value="unlock"), \
+                patch.object(self.app, "_apply_profile") as apply:
+            unseal.return_value.summary.return_value = {"slots": []}
+            async with httpx.AsyncClient(transport=transport, base_url=origin,
+                                         headers={"origin": origin, "x-relay-profile": "1"}) as client:
+                signed = await client.post("/api/login", json={"password": operator})
+                self.assertEqual(signed.status_code, 200)
+                for operation in ("preview", "restore"):
+                    path = "/api/profiles/" + operation
+                    for missing in ({}, {"operator": secrets.token_urlsafe(24)}):
+                        unseal.reset_mock()
+                        denied = await client.post(path, json={**payload, **missing})
+                        self.assertEqual(denied.status_code, 403)
+                        self.assertEqual(denied.json(), {"detail": "profile_operator"})
+                        unseal.assert_not_called()
+                        apply.assert_not_awaited()
+                    allowed = await client.post(path, json={**payload, "operator": operator})
+                    self.assertEqual(allowed.status_code, 200)
+                    self.assertFalse(operator in allowed.text or secret in allowed.text)
+                    unseal.assert_called_once()
+                apply.assert_awaited_once()
+                apply.side_effect = self.app.HTTPException(409, "profile_conflict")
+                conflict = await client.post("/api/profiles/restore", json={**payload, "operator": operator})
+                self.assertEqual(conflict.status_code, 409)
+                self.assertEqual(conflict.json()["detail"], "profile_conflict")
+
     async def test_unexpected_restore_error_keeps_conflict_status(self):
         marker = secrets.token_urlsafe(18)
         transport = httpx.ASGITransport(app=self.app.app)
@@ -166,7 +200,8 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(self.app, "_apply_profile", side_effect=OSError(marker)), \
                     self.assertLogs(self.app.logger, level="ERROR") as logs:
                 response = await client.post("/api/profiles/restore", headers={"x-relay-profile": "1"},
-                                             json={"mode": "new", "passphrase": marker})
+                                             json={"mode": "new", "passphrase": marker,
+                                                   "operator": self.app.RAW_UI_PASSWORD})
             self.assertEqual(response.status_code, 409)
             detail = response.json()["detail"]
             self.assertEqual(detail["code"], "profile_failed")
