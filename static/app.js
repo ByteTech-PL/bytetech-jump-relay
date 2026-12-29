@@ -208,6 +208,13 @@
         throw error;
       }
       const detail = typeof data.detail === "string" ? data.detail : "";
+      if (resp.status === 429 && detail === "try_later") {
+        const seconds = Number(resp.headers.get("Retry-After"));
+        const wait = Number.isInteger(seconds) && seconds > 0 ? seconds : 1;
+        const error = new Error(t(`Spróbuj ponownie za ${wait} s.`, `Try again in ${wait} s.`));
+        error.operatorMessage = true;
+        throw error;
+      }
       const notice = {
         request_too_large: t("Za dużo danych. Zmniejsz rozmiar żądania.", "Too much data. Reduce the request size."),
         request_timeout: t("Upłynął czas wysyłania. Spróbuj ponownie.", "Upload timed out. Please try again."),

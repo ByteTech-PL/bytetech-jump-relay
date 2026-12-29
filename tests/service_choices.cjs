@@ -14,6 +14,18 @@ async function check(browser) {
     assert.ok(response.ok(), path + " " + response.status());
     return response.json();
   };
+  await page.route("**/api/login", route => route.fulfill({
+    status:429, headers:{"Retry-After":"7"}, json:{detail:"try_later"}
+  }));
+  await page.goto("/");
+  for (const language of ["en", "pl"]) {
+    await page.locator(`#login-view [data-language="${language}"]`).click();
+    await page.fill("#login-password", "fixture");
+    await page.locator("#login-form").evaluate(form => form.requestSubmit());
+    const notice = language === "en" ? "Try again in 7 s." : "Spróbuj ponownie za 7 s.";
+    await page.locator("#login-error").filter({hasText:notice}).waitFor();
+  }
+  await page.unroute("**/api/login");
   await api("login", {password: process.env.RELAY_UI_PASSWORD});
   const status = await api("status");
   assert.ok(!status.cloudflared_enabled && !status.slot_count && !status.forward_count);

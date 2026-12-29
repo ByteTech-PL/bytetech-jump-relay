@@ -128,6 +128,8 @@ Copy `.env.example` to `.env` to override defaults:
 
 Set `RELAY_UI_PASSWORD` before starting the container. If left empty, each start creates a new password in `/run/relay/ui-password`, readable only by the container administrator (0600). Read it privately or set a persistent value in the local `.env` and recreate the container. Keep this file out of diagnostics. Allow time for DNS propagation when the Quick Tunnel address changes.
 
+Use a unique, randomly generated operator password. Repeated failed sign-ins trigger a temporary pause per client and across the relay process. Check the wait time on the dashboard or the HTTP 429 Retry-After header. Successful sign-in clears the client's failures. Limits reset when the service restarts.
+
 ---
 
 ## 3. Operator Workflow

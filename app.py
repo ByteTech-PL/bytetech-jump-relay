@@ -20,6 +20,7 @@ from urllib.parse import quote, urlparse
 import host_trust
 import profiles
 import websites
+from operator_limits import OperatorLimits
 from request_limits import RequestLimits
 from cryptography.exceptions import InvalidTag
 import paramiko
@@ -90,6 +91,15 @@ ENABLE_CLOUDFLARED = os.environ.get("ENABLE_CLOUDFLARED", "true").strip().lower(
     "on",
 )
 RAW_UI_PASSWORD = _operator_password(Path("/run/relay/ui-password"))
+OPERATOR_LIMITS = OperatorLimits()
+
+
+def _verify_operator(request: Request, supplied: str) -> bool:
+    # Uvicorn resolves the client address using only the configured proxy peers.
+    source = request.client.host if request.client else "unknown"
+    return OPERATOR_LIMITS.verify(
+        source, lambda: hmac.compare_digest(supplied.encode(), RAW_UI_PASSWORD.encode())
+    )
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -960,7 +970,7 @@ async def api_health() -> Dict[str, Any]:
 
 @app.post("/api/login")
 async def api_login(body: LoginBody, request: Request) -> JSONResponse:
-    if not hmac.compare_digest(body.password.encode(), RAW_UI_PASSWORD.encode()):
+    if not _verify_operator(request, body.password):
         raise HTTPException(status_code=401, detail="Nieprawidlowe haslo.")
     token = SERIALIZER.dumps({"auth": True, "ts": time.time()})
     resp = JSONResponse({"ok": True})
