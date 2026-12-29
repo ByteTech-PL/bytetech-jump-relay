@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, URL
 
 
 class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
@@ -39,7 +39,7 @@ class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
         for value in (None, "", "ż", "x" * 257):
             ws = AsyncMock()
             ws.headers = Headers()
-            ws.url = httpx.URL(self.origin)
+            ws.url = URL("wss://relay.example.invalid")
             ws.query_params = {} if value is None else {"token": value}
             with patch.object(self.app.hmac, "compare_digest") as compare:
                 result = await self.app.api_slot_alive(value)
@@ -56,7 +56,7 @@ class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
     async def test_valid_slot_reaches_connection_acceptance(self):
         ws = AsyncMock()
         ws.headers = Headers()
-        ws.url = httpx.URL(self.origin)
+        ws.url = URL("wss://relay.example.invalid")
         ws.query_params = {"token": self.slot["token"]}
         ws.accept.side_effect = asyncio.CancelledError()
         with patch.object(self.app, "_kill_sshd_for_ports", return_value=[]), \
