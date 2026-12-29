@@ -300,7 +300,7 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
             for name in ("authorization", "x-private", "referer"):
                 self.assertNotIn(name, request.headers)
             received.append(request.headers.get("cookie"))
-            return httpx.Response(200, content=gzip.compress(b"hello"),
+            return httpx.Response(200, stream=httpx.ByteStream(gzip.compress(b"hello")),
                                   headers={"content-encoding": "gzip", "set-cookie": "site=one; Path=/",
                                            "access-control-allow-origin": "*", "x-private": "not-shared"})
 
