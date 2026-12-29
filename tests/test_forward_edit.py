@@ -113,6 +113,11 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
         result = await self.app.api_forward_quick_cmd(self.fid, None)
         self.assertNotIn(self.runtime.password, result["cmd"])
         self.assertIn("-UseSSL", result["cmd"])
+        self.fwd["username"] = ""
+        blank = await self.app.api_forward_quick_cmd(self.fid, None)
+        self.assertEqual(blank["cmd"], "Enter-PSSession -ComputerName 127.0.0.1 -Port 14032 "
+                         "-UseSSL -Credential (Get-Credential)")
+        self.assertNotIn(self.runtime.password, blank["cmd"])
 
     async def test_winrm_uses_one_encrypted_method_even_on_failure(self):
         await self.update(revision=0, active=1)

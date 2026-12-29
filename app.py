@@ -490,7 +490,7 @@ def _build_client_cmd(proto: str, port: int, label: str, username: str = "") -> 
     if proto == "winrm":
         if username:
             return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -UseSSL -Credential {_ps_quote(username)}"
-        return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -UseSSL -Credential (Get-UseSSL -Credential)"
+        return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -UseSSL -Credential (Get-Credential)"
     if proto == "https":
         return f"https://127.0.0.1:{port}"
     if proto == "http":
