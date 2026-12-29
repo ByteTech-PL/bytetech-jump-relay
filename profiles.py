@@ -47,7 +47,7 @@ class Slot(Checked):
 
 
 ProtocolName = Literal["ssh", "rdp", "winrm", "http", "https", "tcp"]
-DEFAULTS = (("RDP", "rdp", 3389), ("WinRM", "winrm", 5985), ("SSH", "ssh", 22),
+DEFAULTS = (("RDP", "rdp", 3389), ("WinRM", "winrm", 5986), ("SSH", "ssh", 22),
             ("HTTP", "http", 80), ("HTTPS", "https", 443))
 MAX_SERVICES = len(DEFAULTS) + 5
 

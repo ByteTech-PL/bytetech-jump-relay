@@ -108,6 +108,17 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
         await self.update(revision=0, username="valid", clear_password=True)
         self.assertEqual(self.fwd["username"], "valid")
 
+    async def test_copied_winrm_command_never_embeds_saved_credentials(self):
+        await self.update(revision=0, active=1)
+        result = await self.app.api_forward_quick_cmd(self.fid, None)
+        self.assertNotIn(self.runtime.password, result["cmd"])
+        self.assertIn("-UseSSL", result["cmd"])
+        self.fwd["username"] = ""
+        blank = await self.app.api_forward_quick_cmd(self.fid, None)
+        self.assertEqual(blank["cmd"], "Enter-PSSession -ComputerName 127.0.0.1 -Port 14032 "
+                         "-UseSSL -Credential (Get-Credential)")
+        self.assertNotIn(self.runtime.password, blank["cmd"])
+
     async def test_winrm_uses_one_encrypted_method_even_on_failure(self):
         await self.update(revision=0, active=1)
         for failed in (True, False):
@@ -115,7 +126,7 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
             ws.query_params = {"lang": "en"}
             ws.receive_text.side_effect = ["{}", self.app.WebSocketDisconnect()]
             with patch.object(self.app, "_is_ws_authenticated", return_value=True), \
-                    patch.object(self.app.winrm, "Session") as factory:
+                    patch.object(self.app.winrm_trust, "open_session") as factory:
                 session = factory.return_value
                 if failed:
                     session.run_cmd.side_effect = OSError("private fixture")
@@ -123,8 +134,7 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
                     session.run_cmd.return_value = Mock(status_code=0, std_out=b"sample")
                 await self.app.ws_terminal(ws, self.fid)
                 self.assertEqual(factory.call_count, 1)
-                self.assertEqual(factory.call_args.kwargs["transport"], "ntlm")
-                self.assertEqual(factory.call_args.kwargs["message_encryption"], "always")
+                self.assertEqual(factory.call_args.args[:3], ("test.invalid", 5986, 14032))
                 session.protocol.transport.close_session.assert_called_once()
                 events = [json.loads(c.args[0])["data"] for c in ws.send_text.call_args_list]
                 self.assertTrue(any("NTLM" in event for event in events))
@@ -215,8 +225,8 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_service_switch_and_profile(self):
         services = profiles.services_for(self.fwd).model_dump()
-        self.assertEqual([s["port"] for s in services["services"]], [3389, 5985, 2222, 80, 443])
-        services["services"][1]["port"] = 5986
+        self.assertEqual([s["port"] for s in services["services"]], [3389, 5986, 2222, 80, 443])
+        services["services"][1]["port"] = 5999
         services["services"].append({"name": "Custom", "proto": "tcp", "port": 65432})
         services["active"] = 5
         self.runtime.record("test", error="failed")
@@ -224,7 +234,7 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.fwd["proto"], self.fwd["target_port"]), ("tcp", 65432))
         self.assertIsNone(self.runtime.last_error)
         await self.update(revision=1, active=1)
-        self.assertEqual(self.fwd["target_port"], 5986)
+        self.assertEqual(self.fwd["target_port"], 5999)
         self.assertEqual(self.fwd["local_port"], 14032)
         snapshot = self.app._profile_snapshot()
         key = secrets.token_urlsafe(24)
@@ -245,6 +255,7 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_legacy_web_presets_keep_ports_and_selection(self):
         old = profiles.services_for(self.fwd).model_dump()["services"][:3]
+        old[1]["port"] = 5985  # Existing profiles keep their original listener ports.
         old.extend([dict(name="https", proto="https", port=8443),
                     dict(name="HTTP", proto="tcp", port=9000),
                     dict(name="HTTP (1)", proto="tcp", port=9001)])
