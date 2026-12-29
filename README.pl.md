@@ -245,6 +245,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 Limit formularza panelu to 16 KiB, żądania profilu 160 000 bajtów, a danych wysyłanych do strony 8 MiB. Serwer czeka na dane do 30 sekund. Po HTTP 413 zmniejsz żądanie. Po HTTP 408 ponów próbę. Przy HTTP 503 odczekaj czas podany w Retry-After.
 
+Limit odpowiedzi witryny wynosi 8 MiB podczas pobierania i 16 MiB po rozpakowaniu. Obsługiwane są dane bez kompresji oraz gzip i deflate. Przekroczony limit lub nieobsługiwany format powoduje HTTP 502. Po 20 sekundach łącznie z oczekiwaniem na wolne miejsce serwer zwraca HTTP 504.
+
 Przy zapisie, podglądzie i odtworzeniu profilu API wymaga pola `operator` z aktualnym hasłem panelu. Dotychczasowe pliki `.btjr` zachowują swój format.
 
 Dla żądań zmieniających stan, w tym logowania i wylogowania, podaj `Origin` zgodny ze schematem, hostem i portem panelu. Przeglądarka robi to automatycznie. Taka sama kontrola obowiązuje w konsoli przeglądarkowej. Natywne połączenie slotu ma własny token. Za serwerem pośredniczącym zachowaj `Host` i ustaw `FORWARDED_ALLOW_IPS` wyłącznie na adresy zaufanych serwerów pośredniczących.
