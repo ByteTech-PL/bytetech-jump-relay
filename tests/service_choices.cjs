@@ -114,6 +114,8 @@ async function check(browser) {
     await approve.fill(process.env.RELAY_UI_PASSWORD);
     await page.click("#profile-preview");
     await page.locator("#profile-review").waitFor();
+    const accountLabel = language === "en" ? "account second" : "login second";
+    assert.ok((await page.locator("#profile-summary").innerText()).includes(accountLabel));
     assert.ok((await approve.inputValue()) === "");
     assert.ok(!(await approve.evaluate(el => el.validity.valid)));
     const note = language === "en" ? "operator password again" : "ponownie hasło operatora";

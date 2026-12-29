@@ -190,6 +190,7 @@ Under **Service forwarding**, select the slot and enter a remote address. The la
 2. Select the pencil to change ports or add up to five named services. Close active connections before changing destinations. For simultaneous services, use separate entries.
    Saved custom services appear under **From other hosts** in other rows, including new ones. Selecting one copies only its name, protocol and port. Local names take precedence. Each copy can be edited independently and remains available while at least one active host has it.
 3. Leave the password blank to keep it or select the removal option. Changes to the host, slot or user require re-entering the password or removing it. Existing encrypted copies remain unchanged. Export a fresh profile after editing.
+   Account names may contain letters, numbers, internal spaces and the characters `._+@\-`. Local names, `DOMAIN\user` and `user@example.org` are supported. Do not start a name with a hyphen. Review the account next to each destination before restoring a profile. Edit invalid saved names before using a connection file.
 4. Hover or focus an icon for its description. Copying a client command is separate from copying a command containing credentials. The last column reports connection status and latency, not login success. Focus the dot for details of the last measurement and previous error. Clicking an address copies its port too.
 
 A standalone PowerShell/.NET alternative is also included in [`proxy-fwd.ps1`](proxy-fwd.ps1):

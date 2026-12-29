@@ -188,6 +188,7 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
         for (const f of slot.forwards) {
           const item = document.createElement("li");
           item.textContent = f.label + " · " + f.proto.toUpperCase() + " · " + f.host + ":" + f.port +
+            (f.username ? t(" · login ", " · account ") + f.username : "") +
             (f.has_password ? t(" · z hasłem", " · password included") : "");
           if (f.services) {
             item.textContent += " · " + f.services.map(s => s.name + " " + s.port).join(", ");
