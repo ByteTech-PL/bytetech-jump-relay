@@ -20,6 +20,7 @@ from urllib.parse import quote, urlparse
 import host_trust
 import profiles
 import websites
+from request_limits import RequestLimits
 from cryptography.exceptions import InvalidTag
 import paramiko
 import winrm
@@ -899,6 +900,10 @@ async def operator_errors(request: Request, call_next):
         return await call_next(request)
     except Exception:
         return JSONResponse({"detail": _error_detail("request")}, status_code=500)
+
+
+# Read bounded bodies before FastAPI builds form models.
+app.add_middleware(RequestLimits)
 
 
 @app.exception_handler(RequestValidationError)

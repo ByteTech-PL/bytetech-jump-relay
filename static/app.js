@@ -208,6 +208,16 @@
         throw error;
       }
       const detail = typeof data.detail === "string" ? data.detail : "";
+      const notice = {
+        request_too_large: t("Za dużo danych. Zmniejsz rozmiar żądania.", "Too much data. Reduce the request size."),
+        request_timeout: t("Upłynął czas wysyłania. Spróbuj ponownie.", "Upload timed out. Please try again."),
+        busy: t("Serwer zajęty. Spróbuj za sekundę.", "Server busy. Try again in a second."),
+      };
+      if (Object.hasOwn(notice, detail)) {
+        const error = new Error(notice[detail]);
+        error.operatorMessage = true;
+        throw error;
+      }
       if (url.startsWith("/api/profiles/") || options.method === "PATCH") throw new Error(detail);
       if (resp.status === 401) throw new Error(t("Nieprawidłowe hasło.", "Incorrect password."));
       if (resp.status === 422) throw new Error(t("Sprawdź dane formularza.", "Check the form fields."));

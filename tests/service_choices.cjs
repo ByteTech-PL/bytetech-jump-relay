@@ -88,22 +88,27 @@ async function check(browser) {
   assert.equal((await api("forwards")).forwards[1].ssh_fingerprint, fingerprint);
   await page.reload();
   await target.locator("[data-open-term]").waitFor();
-  let validate = false;
+  let outcome = 500;
   await page.route("**/api/slots", route => {
     if (route.request().method() !== "POST") return route.continue();
-    if (validate) return route.fulfill({status:422, json:{detail:"invalid_request"}});
+    if (outcome === 503) return route.fulfill({status:503, json:{detail:"busy"}});
+    if (outcome === 422) return route.fulfill({status:422, json:{detail:"invalid_request"}});
     return route.fulfill({status:500, json:{detail:{code:"operation_failed", reference:"123456abcdef"}}});
   });
   for (const lang of ["en", "pl"]) {
     await page.locator(`[data-language="${lang}"]:visible`).first().click();
-    validate = false;
+    outcome = 500;
     await page.click('#create-slot-form [type="submit"]');
     const label = lang === "en" ? "Operation failed. Reference " : "Błąd operacji. Numer zgłoszenia ";
     await page.locator("#toast").filter({hasText:label + "123456abcdef"}).waitFor();
-    validate = true;
+    outcome = 422;
     await page.click('#create-slot-form [type="submit"]');
     const invalid = lang === "en" ? "Check the form fields." : "Sprawdź dane formularza.";
     await page.locator("#toast").filter({hasText:invalid}).waitFor();
+    outcome = 503;
+    await page.click('#create-slot-form [type="submit"]');
+    const busy = lang === "en" ? "Server busy." : "Serwer zajęty.";
+    await page.locator("#toast").filter({hasText:busy}).waitFor();
     for (const width of [320,390,768,1260,1440,1920]) {
       await page.setViewportSize({width, height:900});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), lang + width);

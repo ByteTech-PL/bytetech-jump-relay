@@ -5,6 +5,7 @@
 !host_trust.py
 !websites.py
 !client_tls.py
+!request_limits.py
 !static/
 !static/**
 !entrypoint.sh

@@ -60,6 +60,18 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assert_private(logs.records, marker)
         self.assertIn("operation=load_state outcome=failed", logs.output[0])
 
+    async def test_dashboard_budget_runs_before_model_parsing(self):
+        transport = httpx.ASGITransport(app=self.app.app)
+        origin = "http://127.0.0.1:8090"
+        async with httpx.AsyncClient(transport=transport, base_url=origin, headers={"origin": origin}) as client:
+            with patch("request_limits.API_BYTES", 4):
+                over = await client.post("/api/login", content=b"12345")
+                self.assertEqual(over.status_code, 413)
+                self.assertEqual(over.json()["detail"], "request_too_large")
+                small = await client.post("/api/login", json={})
+                self.assertEqual(small.status_code, 422)
+                self.assertEqual((await client.get("/api/health")).status_code, 200)
+
     async def test_unexpected_error_has_one_matching_reference(self):
         marker = secrets.token_urlsafe(18)
         transport = httpx.ASGITransport(app=self.app.app)
