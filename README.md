@@ -4,13 +4,19 @@
 
 A self-contained, **multi-arch (`linux/amd64` & `linux/arm64`)** Docker container for fast, resilient **reverse SSH tunneling** from remote **Windows, Linux, and macOS** hosts behind NAT, nested RDP, or strict firewalls — **no Cloudflare account, no API keys, and zero third-party binaries on the target machine**.
 
-Version **2.5.0** includes an authenticated Web UI with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
+Version **2.5.1** includes an authenticated Web UI with a **Windows / Linux & macOS** command switcher, dynamic tunnel slots with per-slot **Ed25519** keys, automatic reconnect, a real remote **`KILL`** switch (token & key revocation that stops remote reconnect loops), a built-in **SOCKS5 → local TCP port forwarder**, and native **Apple Silicon (M1–M4) / ARM64** Docker support.
 
 - [Published Docker Hub tags](https://hub.docker.com/r/szqub/bytetech-jump-relay/tags) for `linux/amd64` and `linux/arm64`
 - **Web UI:** `http://127.0.0.1:8090` and ephemeral HTTPS `https://<random>.trycloudflare.com`
 - **Repository:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
+
+## Upgrading to 2.5.1
+
+Export your profile **before** ending slots or recreating the container. A new export includes only slots that have not been revoked and their forwards. Forward passwords live in memory until you save them in an encrypted profile. Keep the profile passphrase separate from the dashboard password.
+
+Existing `.btjr` files retain their format. Confirm the operator password for both preview and restore. The browser WinRM console now requires a trusted HTTPS listener. Check the destination name and port on existing entries.
 
 ## Session profiles
 
@@ -89,7 +95,7 @@ If the image tag in Compose is published, you can use `docker compose pull` and 
 
 ### Option B — `docker run`
 
-Use a published 2.5.0 image or build it locally with `docker compose build`. To use your own settings, include `--env-file .env` in `docker run`.
+Use a published 2.5.1 image or build it locally with `docker compose build`. To use your own settings, include `--env-file .env` in `docker run`.
 
 ```powershell
 docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 jump-relay-only
@@ -99,7 +105,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:2.5.0
+  szqub/bytetech-jump-relay:2.5.1
 
 docker ps --filter name=bytetech-jump-relay
 ```

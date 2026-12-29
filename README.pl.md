@@ -4,13 +4,19 @@
 
 Samodzielny, **wieloarchitekturowy (`linux/amd64` i `linux/arm64`)** kontener Docker do szybkiego i stabilnego zestawiania **tuneli wstecznych (reverse SSH)** ze zdalnych hostów **Windows, Linux i macOS** stojących za NAT-em, zagnieżdżonym RDP lub firewallem — **bez konta Cloudflare, bez kluczy API i bez pobierania binarek na maszynie docelowej**.
 
-Wersja **2.5.0** zawiera panel WWW chroniony logowaniem z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
+Wersja **2.5.1** zawiera panel WWW chroniony logowaniem z przełącznikiem **`Windows (PS)` / `Linux / macOS`**, dynamiczne sloty z osobnymi kluczami **Ed25519**, auto-reconnect, zdalny **`KILL`** (cofający token i klucz po stronie serwera), wbudowany forwarder **SOCKS5 → lokalne porty TCP** oraz natywną obsługę **Apple Silicon (M1–M4) / ARM64**.
 
 - [Wydania w Docker Hub](https://hub.docker.com/r/szqub/bytetech-jump-relay/tags) dla `linux/amd64` i `linux/arm64`
 - **Panel WWW:** `http://127.0.0.1:8090` oraz tymczasowy HTTPS `https://<losowy>.trycloudflare.com`
 - **Repozytorium:** `ByteTech-PL/bytetech-jump-relay`
 
 ---
+
+## Aktualizacja do 2.5.1
+
+Wyeksportuj profil **przed** zakończeniem slotów lub odtworzeniem kontenera. Nowy eksport obejmuje tylko sloty, którym nie cofnięto dostępu, i ich przekierowania. Hasła przekierowań są przechowywane w pamięci. Zapisz je w zaszyfrowanym profilu i użyj dla niego innego hasła niż do panelu.
+
+Istniejące pliki `.btjr` zachowują format. Potwierdź hasło operatora przy podglądzie i ponownie przy przywracaniu profilu. Konsola WinRM w przeglądarce wymaga teraz HTTPS z zaufanym certyfikatem. Sprawdź nazwę i port hosta w istniejących wpisach.
 
 ## Profile sesji
 
@@ -89,7 +95,7 @@ Jeśli tag obrazu z pliku Compose jest już opublikowany, możesz zamiast budowa
 
 ### Opcja B — `docker run`
 
-Użyj obrazu 2.5.0 z rejestru lub przygotuj go lokalnie przez `docker compose build`. Dla własnych ustawień dodaj do `docker run` opcję `--env-file .env`.
+Użyj obrazu 2.5.1 z rejestru lub przygotuj go lokalnie przez `docker compose build`. Dla własnych ustawień dodaj do `docker run` opcję `--env-file .env`.
 
 ```powershell
 docker network create --driver bridge --opt com.docker.network.bridge.enable_icc=false --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 jump-relay-only
@@ -99,7 +105,7 @@ docker run -d --name bytetech-jump-relay `
   -p 127.0.0.1:8090:8080 `
   -p 127.0.0.1:11080:14000 `
   -p 127.0.0.1:14000-14049:14000-14049 `
-  szqub/bytetech-jump-relay:2.5.0
+  szqub/bytetech-jump-relay:2.5.1
 
 docker ps --filter name=bytetech-jump-relay
 ```
