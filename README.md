@@ -186,7 +186,7 @@ The Slot 1 SOCKS5 port (`127.0.0.1:14000` and alias `127.0.0.1:11080`) forwards 
 ### Non-SOCKS5 Clients (RDP / WinRM / SSH to Other Hosts)
 Under **Service forwarding**, select the slot and enter a remote address. The label, username and password are optional.
 
-1. Choose **+ Add host**. Each row has one local port and one active service. The initial setting is RDP (3389). Switch to WinRM (5985), SSH (22), HTTP (80) or HTTPS (443) in the Service column. For web services, **WWW** opens the site in a new tab with its own address.
+1. Choose **+ Add host**. Each row has one local port and one active service. The initial setting is RDP (3389). Switch to WinRM HTTPS (5986), SSH (22), HTTP (80) or HTTPS (443) in the Service column. For web services, **WWW** opens the site in a new tab with its own address.
 2. Select the pencil to change ports or add up to five named services. Close active connections before changing destinations. For simultaneous services, use separate entries.
    Saved custom services appear under **From other hosts** in other rows, including new ones. Selecting one copies only its name, protocol and port. Local names take precedence. Each copy can be edited independently and remains available while at least one active host has it.
 3. Leave the password blank to keep it or select the removal option. Changes to the host, slot or user require re-entering the password or removing it. Existing encrypted copies remain unchanged. Export a fresh profile after editing.
@@ -215,7 +215,9 @@ The relay keeps each site's cookies in memory for that session. Saved web creden
 
 ### WinRM in the browser
 
-The browser console supports WinRM over HTTP with NTLM and mandatory message encryption. It does not retry with Basic. Check the target listener and approved authentication policy when a connection fails. If the destination requires HTTPS, Kerberos or another method, use your approved native client and verify the host identity. Do not relax the destination policy to connect.
+The browser console requires WinRM over HTTPS, a trusted certificate matching the destination hostname or IP address, NTLM and message encryption. Enter a name on the certificate. For a private CA, mount an approved CA bundle read-only and set `SSL_CERT_FILE` to its path inside the container. New WinRM entries use port 5986. Existing profiles keep their saved ports. If an entry used HTTP, select the port of an active HTTPS listener. Changing the port alone does not configure a certificate on the destination.
+
+Copied WinRM commands omit the saved password. The native client validates the certificate against the address it receives. Use the browser console to verify the destination name through a local forward. Keep certificate verification enabled.
 
 ### Remote Windows is missing `ssh.exe`
 On the remote host (as Administrator):

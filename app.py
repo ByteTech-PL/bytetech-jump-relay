@@ -25,6 +25,7 @@ from request_limits import RequestLimits
 from cryptography.exceptions import InvalidTag
 import paramiko
 import winrm
+import winrm_trust
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, FileResponse, Response
 from fastapi.exceptions import RequestValidationError
@@ -488,8 +489,8 @@ def _build_client_cmd(proto: str, port: int, label: str, username: str = "") -> 
         return f"mstsc /v:127.0.0.1:{port}"
     if proto == "winrm":
         if username:
-            return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential {_ps_quote(username)}"
-        return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential (Get-Credential)"
+            return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -UseSSL -Credential {_ps_quote(username)}"
+        return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -UseSSL -Credential (Get-UseSSL -Credential)"
     if proto == "https":
         return f"https://127.0.0.1:{port}"
     if proto == "http":
@@ -1573,18 +1574,8 @@ async def api_forward_quick_cmd(fwd_id: str, request: Request) -> Dict[str, Any]
             cmd = f"mstsc /v:127.0.0.1:{port}"
             note = "Uruchamia klienta RDP."
     elif proto == "winrm":
-        if username and password:
-            u_ps = _ps_quote(username)
-            p_ps = _ps_quote(password)
-            cmd = (
-                f"$p = ConvertTo-SecureString {p_ps} -AsPlainText -Force; "
-                f"$c = New-Object System.Management.Automation.PSCredential({u_ps}, $p); "
-                f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential $c"
-            )
-            note = "Loguje automatycznie przez WinRM (PowerShell)."
-        else:
-            cmd = _build_client_cmd(proto, port, fwd.get("label", ""), username)
-            note = "Otwiera sesję WinRM (PowerShell)."
+        cmd = _build_client_cmd(proto, port, fwd.get("label", ""), username)
+        note = "WinRM HTTPS. Użyj konsoli w panelu, aby zweryfikować nazwę hosta."
     elif proto == "ssh":
         cmd = _build_client_cmd(proto, port, fwd.get("label", ""), username)
         note = "Konsola w przeglądarce loguje automatycznie zapisanym hasłem."
@@ -2530,12 +2521,12 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         return
 
     if proto == "winrm":
-        endpoint = f"http://127.0.0.1:{local_port}/wsman"
+        destination_port = fwd["target_port"]
         session: Optional[winrm.Session] = None
 
         def _connect_winrm() -> Tuple[winrm.Session, str]:
-            client = winrm.Session(endpoint, auth=(username, password), transport="ntlm",
-                                   message_encryption="always")
+            client = winrm_trust.open_session(target_host, destination_port, local_port,
+                                              username, password)
             try:
                 result = client.run_cmd("hostname")
                 if result.status_code != 0:
@@ -2590,8 +2581,8 @@ async def ws_terminal(websocket: WebSocket, fwd_id: str) -> None:
         except Exception:
             try:
                 await websocket.send_text(json.dumps({"type": "status", "data": "Error" if english else "Błąd"}))
-                note = ("WinRM requires NTLM and message encryption."
-                        if english else "WinRM wymaga NTLM i szyfrowania wiadomości.")
+                note = ("WinRM requires HTTPS with a trusted host certificate and encrypted NTLM."
+                        if english else "WinRM wymaga HTTPS z zaufanym certyfikatem hosta i szyfrowanego NTLM.")
                 await websocket.send_text(json.dumps({"type": "out", "data": note + "\r\n"}))
                 await websocket.send_text(_terminal_error("winrm", english))
             except Exception:

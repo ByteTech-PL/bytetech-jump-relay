@@ -100,7 +100,8 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
       if (f.proto === "ssh" && !f.ssh_fingerprint) {
         actions.push(button("console","trust-ssh",t("Ustaw odcisk klucza SSH","Register SSH fingerprint"),"bt-tool--primary"));
       } else if (["ssh","winrm"].includes(f.proto)) {
-        const label = f.proto === "ssh" ? t("Konsola SSH · zapisany odcisk", "SSH console · fingerprint saved") : t("Konsola","Console");
+        const label = f.proto === "ssh" ? t("Konsola SSH · zapisany odcisk", "SSH console · fingerprint saved")
+          : t("Konsola WinRM · wymagany certyfikat HTTPS", "WinRM console · HTTPS certificate required");
         actions.push(button("console","open-term",label,"bt-tool--primary"));
       } else if (f.proto === "rdp") {
         actions.push(link("download","/api/forwards/" + id + "/rdp",t("Pobierz plik RDP","Download RDP file")));
@@ -114,10 +115,8 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
           actions.push(`<span class="bt-tool web-link" tabindex="0" aria-disabled="true" ${hints(note)}>WWW</span>`);
         }
       }
-      if (f.has_password && ["winrm","rdp"].includes(f.proto)) {
-        actions.push(button("copy","quick-cmd", f.proto === "winrm"
-          ? t("Kopiuj PS z hasłem","Copy PowerShell with password")
-          : t("Kopiuj logowanie RDP z hasłem","Copy RDP login with password")));
+      if (f.has_password && f.proto === "rdp") {
+        actions.push(button("copy","quick-cmd",t("Kopiuj logowanie RDP z hasłem","Copy RDP login with password")));
       }
       actions.push(button("edit","edit-fwd",t("Edytuj host i usługi","Edit host and services")));
     }

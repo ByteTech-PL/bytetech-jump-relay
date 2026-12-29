@@ -30,7 +30,8 @@ RUN pip install --no-cache-dir \
         itsdangerous \
         "cryptography>=46" \
         "paramiko>=3.2" \
-        pywinrm \
+        "pywinrm>=0.5.0,<0.6" \
+        "requests>=2.32.4,<3" \
         httpx
 
 RUN useradd -m -s /bin/sh relay \
@@ -44,7 +45,7 @@ RUN useradd -m -s /bin/sh relay \
 WORKDIR /app
 
 COPY sshd_config /usr/local/etc/sshd_config
-COPY app.py profiles.py host_trust.py websites.py client_tls.py request_limits.py operator_limits.py /app/
+COPY app.py profiles.py host_trust.py websites.py client_tls.py request_limits.py operator_limits.py winrm_trust.py /app/
 COPY static /app/static
 RUN mkdir -p /app/static/vendor \
     && curl -fsSL "https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js" -o /app/static/vendor/xterm.min.js \

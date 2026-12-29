@@ -186,7 +186,7 @@ Port SOCKS5 Slotu 1 (`127.0.0.1:14000` oraz alias `127.0.0.1:11080`) przekazuje 
 ### Inne hosty w sieci klienta bez obsługi SOCKS5 (RDP / WinRM / SSH)
 W sekcji **Forwarder usług** wybierz slot i podaj zdalny adres. Etykieta, login i hasło są opcjonalne.
 
-1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM (5985), SSH (22), HTTP (80) lub HTTPS (443). Dla usług WWW link **WWW** otwiera stronę w nowej karcie pod osobnym adresem.
+1. Kliknij **+ Dodaj host**. Wiersz ma jeden port lokalny i jedną aktywną usługę. Początkowa usługa to RDP na porcie 3389. Na liście możesz wybrać WinRM HTTPS (5986), SSH (22), HTTP (80) lub HTTPS (443). Dla usług WWW link **WWW** otwiera stronę w nowej karcie pod osobnym adresem.
 2. Wybierz ikonę ołówka. Możesz zmienić każdy port lub dodać do pięciu własnych usług. Zmiana celu wymaga zamknięcia aktywnych połączeń. Dla równoległych usług użyj osobnych wpisów.
    Zapisane usługi pojawią się w grupie **Z innych hostów** w pozostałych wierszach, także nowych. Wybór kopiuje tylko nazwę, protokół i port. Lokalne nazwy mają pierwszeństwo. Każdą kopię możesz edytować niezależnie. Usługa jest dostępna, dopóki ma ją przynajmniej jeden aktywny host.
 3. Puste pole hasła zachowuje wartość. Aby ją usunąć, zaznacz odpowiednią opcję. Zmiana hosta, slotu lub użytkownika wymaga ponownego podania hasła albo jego usunięcia. Poprzednie zaszyfrowane kopie pozostają bez zmian, więc po edycji wyeksportuj nowy profil.
@@ -215,7 +215,9 @@ Relay przechowuje ciasteczka każdej strony w pamięci na czas jej sesji. Zapisa
 
 ### WinRM w przeglądarce
 
-Konsola w przeglądarce obsługuje WinRM przez HTTP z NTLM i obowiązkowym szyfrowaniem wiadomości. Nie ponawia próby przez Basic. Po błędzie sprawdź konfigurację usługi i zasady uwierzytelniania celu. Jeżeli host wymaga HTTPS, Kerberosa lub innej metody, użyj zatwierdzonego klienta natywnego i zweryfikuj tożsamość hosta. Zachowaj zasady bezpieczeństwa celu.
+Konsola WinRM wymaga HTTPS z certyfikatem zgodnym z nazwą lub adresem IP hosta docelowego, NTLM i szyfrowania wiadomości. Wpisz nazwę z certyfikatu. Dla wewnętrznego urzędu certyfikacji zamontuj zatwierdzony pakiet CA tylko do odczytu i podaj w `SSL_CERT_FILE` ścieżkę w kontenerze. Nowy wpis WinRM używa portu 5986. Istniejące profile zachowują zapisane porty. Jeżeli poprzedni wpis używał HTTP, ustaw port działającej usługi HTTPS. Samo przestawienie portu nie konfiguruje certyfikatu na hoście.
+
+Skopiowana komenda WinRM nie zawiera zapisanego hasła. Natywny klient sprawdza certyfikat względem podanego mu adresu. Do weryfikacji nazwy hosta za pośrednictwem przekierowania użyj konsoli w przeglądarce. Nie wyłączaj weryfikacji certyfikatu.
 
 ### Zdalny Windows nie ma `ssh.exe`
 Na zdalnej maszynie (jako Administrator):
