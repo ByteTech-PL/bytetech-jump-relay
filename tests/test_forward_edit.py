@@ -72,6 +72,30 @@ class EditTests(unittest.IsolatedAsyncioTestCase):
         preview = self.app._profile_snapshot().summary()
         self.assertEqual(preview["slots"][0]["forwards"][0]["username"], valid)
 
+    async def test_invalid_account_is_identified_without_echoing_input(self):
+        origin = "http://127.0.0.1:8090"
+        transport = httpx.ASGITransport(app=self.app.app)
+        name = "fixture:account"
+        form = dict(slot_id=self.slot, target_host="test.invalid", target_port=22, username=name)
+        profile = self.app._profile_snapshot().model_dump()
+        profile["forwards"][0]["username"] = name
+        with self.assertRaises(ValidationError) as bad_profile:
+            profiles.Profile.model_validate(profile)
+        async with httpx.AsyncClient(transport=transport, base_url=origin,
+                                     headers={"origin": origin, "x-relay-profile": "1"}) as client:
+            create = await client.post("/api/forwards", json=form)
+            edit = await client.patch("/api/forwards/" + self.fid, json={"revision": 0, "username": name})
+            data = {"operator": self.app.RAW_UI_PASSWORD, "passphrase": secrets.token_urlsafe(24)}
+            with patch.object(profiles, "unseal", side_effect=bad_profile.exception):
+                preview = await client.post("/api/profiles/preview", json=data)
+            with patch.object(profiles, "unseal", side_effect=ValueError()):
+                wrong = await client.post("/api/profiles/preview", json=data)
+        self.assertEqual(wrong.json(), {"detail": "profile_invalid"})
+        for result, status in ((create, 422), (edit, 400), (preview, 400)):
+            self.assertEqual(result.status_code, status)
+            self.assertEqual(result.json(), {"detail": "invalid_account"})
+            self.assertNotIn(name, result.text)
+
     async def test_legacy_invalid_account_requires_correction_before_output(self):
         self.fwd["username"] = "old\nname"
         self.assertFalse(self.app._build_client_cmd("ssh", 1, "", self.fwd["username"]))

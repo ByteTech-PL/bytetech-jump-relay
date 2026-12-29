@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Fil
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 logging.basicConfig(
     level=logging.INFO,
@@ -925,10 +925,17 @@ async def operator_errors(request: Request, call_next):
 app.add_middleware(RequestLimits)
 
 
+def _validation_code(exc: RequestValidationError | ValidationError, fallback: str) -> str:
+    errors = exc.errors(include_input=False) if isinstance(exc, ValidationError) else exc.errors()
+    if any(item.get("loc") and item["loc"][-1] == "username" for item in errors):
+        return "invalid_account"
+    return fallback
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(_request: Request, _exc: RequestValidationError):
     # Keep the status and form guidance without returning submitted values.
-    return JSONResponse({"detail": "invalid_request"}, status_code=422)
+    return JSONResponse({"detail": _validation_code(_exc, "invalid_request")}, status_code=422)
 
 
 def _terminal_error(operation: str, english: bool) -> str:
@@ -1227,6 +1234,8 @@ async def profile_operation(operation: str, request: Request) -> JSONResponse:
         else:
             try:
                 profile = await asyncio.to_thread(profiles.unseal, body.archive, body.passphrase)
+            except ValidationError as exc:
+                raise HTTPException(400, _validation_code(exc, "profile_invalid")) from None
             except (ValueError, InvalidTag):
                 raise HTTPException(400, "profile_invalid") from None
             if operation == "preview":
@@ -1442,8 +1451,8 @@ async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
         raw.extend(chunk)
     try:
         body = ForwardPatch.model_validate_json(raw)
-    except ValueError:
-        raise HTTPException(400, "edit_input") from None
+    except ValidationError as exc:
+        raise HTTPException(400, _validation_code(exc, "edit_input")) from None
 
     async with STATE.lock:
         fwd = STATE.forwards.get(fwd_id)

@@ -104,6 +104,13 @@ async function check(browser) {
   const approve = page.locator("#profile-load [name=operator]");
   for (const language of ["en", "pl"]) {
     await page.locator(`#app-view [data-language="${language}"]`).click();
+    await target.locator("[data-edit-fwd]").click();
+    await page.fill("#edit-user", "fixture:account");
+    await page.click('#edit-form [type="submit"]');
+    const invalidAccount = language === "en" ? "Check the account name" : "Sprawdź nazwę użytkownika";
+    await page.locator("#edit-error").filter({hasText:invalidAccount}).waitFor();
+    assert.ok(!(await page.locator("#edit-error").textContent()).includes("fixture:account"));
+    await page.click("#edit-cancel");
     await page.click("#open-profiles");
     await page.fill("#profile-save [name=operator]", process.env.RELAY_UI_PASSWORD);
     await page.fill("#profile-save [name=passphrase]", profileSecret);

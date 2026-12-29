@@ -216,7 +216,7 @@
         throw error;
       }
       const notice = {
-        invalid_account: t("Popraw nazwę użytkownika w edycji hosta.", "Correct the account name in the host editor."),
+        invalid_account: t("Sprawdź nazwę użytkownika i użyte w niej znaki.", "Check the account name and its characters."),
         request_too_large: t("Za dużo danych. Zmniejsz rozmiar żądania.", "Too much data. Reduce the request size."),
         request_timeout: t("Upłynął czas wysyłania. Spróbuj ponownie.", "Upload timed out. Please try again."),
         busy: t("Serwer zajęty. Spróbuj za sekundę.", "Server busy. Try again in a second."),
