@@ -43,6 +43,7 @@ class RequestBudgetTests(unittest.IsolatedAsyncioTestCase):
         async def send(event):
             if event["type"] == "http.response.start":
                 results.append(event["status"])
+                self.headers = dict(event["headers"])
 
         await self.app(scope, receive, send)
         return results
@@ -77,6 +78,11 @@ class RequestBudgetTests(unittest.IsolatedAsyncioTestCase):
         try:
             await asyncio.wait_for(entered.wait(), 2)
             self.assertEqual(await self.invoke(request(site=True), chunks(b"a")), [503])
+            self.assertEqual(self.headers[b"retry-after"], b"1")
+            for method in ("GET", "HEAD"):
+                read = dict(request(site=True), method=method)
+                self.assertEqual(await self.invoke(read, chunks(b"")), [204])
+                self.assertEqual(await self.invoke(read, chunks(b"d")), [413])
             self.assertEqual(await self.invoke(request(), chunks(b"b")), [204])
         finally:
             unblock.set()

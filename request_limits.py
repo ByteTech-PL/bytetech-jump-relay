@@ -53,8 +53,13 @@ class RequestLimits:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         site = websites.is_site(URL(scope=scope).hostname or "")
-        if not site and scope["method"] in {"GET", "HEAD", "OPTIONS"}:
-            return await self.app(scope, receive, send)
+        if scope["method"] in {"GET", "HEAD", "OPTIONS"}:
+            if not site:
+                return await self.app(scope, receive, send)
+            # Browsing a site must not consume its upload slots. Enforce an
+            # empty body even for streams without a declared size.
+            if scope["method"] in {"GET", "HEAD"}:
+                return await self._receive_and_replay(scope, receive, send, 0)
         limit = WEBSITE_BYTES if site else API_BYTES
         if not site and scope["path"].startswith("/api/profiles/"):
             limit = profiles.MAX_REQUEST
@@ -63,23 +68,26 @@ class RequestLimits:
             busy = JSONResponse({"detail": "busy"}, 503, headers={"Retry-After": "1"})
             return await busy(scope, receive, send)
         async with capacity:
-            try:
-                if _declared_too_large(scope, limit):
-                    raise TooLarge()
-                async with asyncio.timeout(READ_TIMEOUT):
-                    body = await _read_limited(receive, limit)
-            except TooLarge:
-                return await JSONResponse({"detail": "request_too_large"}, 413)(scope, receive, send)
-            except TimeoutError:
-                return await JSONResponse({"detail": "request_timeout"}, 408)(scope, receive, send)
+            return await self._receive_and_replay(scope, receive, send, limit)
+
+    async def _receive_and_replay(self, scope, receive, send, limit):
+        try:
+            if _declared_too_large(scope, limit):
+                raise TooLarge()
+            async with asyncio.timeout(READ_TIMEOUT):
+                body = await _read_limited(receive, limit)
+        except TooLarge:
+            return await JSONResponse({"detail": "request_too_large"}, 413)(scope, receive, send)
+        except TimeoutError:
+            return await JSONResponse({"detail": "request_timeout"}, 408)(scope, receive, send)
+        if body is None:
+            return
+
+        async def replay():
+            nonlocal body
             if body is None:
-                return
+                return await receive()
+            chunk, body = body, None
+            return {"type": "http.request", "body": chunk, "more_body": False}
 
-            async def replay():
-                nonlocal body
-                if body is None:
-                    return await receive()
-                chunk, body = body, None
-                return {"type": "http.request", "body": chunk, "more_body": False}
-
-            return await self.app(scope, replay, send)
+        return await self.app(scope, replay, send)

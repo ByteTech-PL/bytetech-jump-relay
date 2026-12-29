@@ -641,8 +641,9 @@
       showLogin();
     } catch (error) {
       if (error.message !== "Unauthorized") {
-        showToast(t("Wylogowanie nie powiodło się.", "Sign-out failed.") +
-          (error.reference ? " " + error.reference : ""), true);
+        const message = t("Wylogowanie nie powiodło się.", "Sign-out failed.") +
+          (error.reference ? " " + error.reference : "");
+        showToast(error.operatorMessage ? error.message : message, true);
       }
     }
   });
