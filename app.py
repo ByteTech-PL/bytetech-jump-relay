@@ -1202,10 +1202,10 @@ async def profile_operation(operation: str, request: Request) -> JSONResponse:
         raise HTTPException(400, "profile_input") from None
     if len(body.passphrase.strip()) < 12:
         raise HTTPException(400, "profile_input")
+    if operation == "seal" and not _verify_operator(request, body.operator):
+        raise HTTPException(403, "profile_operator")
     async with _PROFILE_JOBS:
         if operation == "seal":
-            if not hmac.compare_digest(body.operator.encode(), RAW_UI_PASSWORD.encode()):
-                raise HTTPException(403, "profile_operator")
             if body.operator == body.passphrase:
                 raise HTTPException(400, "profile_separate")
             async with STATE.lock:

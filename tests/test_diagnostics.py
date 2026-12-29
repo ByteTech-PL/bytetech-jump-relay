@@ -127,6 +127,35 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(marker, repr(data))
         self.assert_private(logs.records, marker)
 
+    async def test_export_and_signin_share_one_pause(self):
+        origin = "http://127.0.0.1:8090"
+        transport = httpx.ASGITransport(app=self.app.app)
+        now = 0
+        limits = self.app.OperatorLimits(client_limit=2, clock=lambda: now)
+        with patch.object(self.app, "OPERATOR_LIMITS", limits), \
+                patch.object(self.app, "_profile_snapshot", return_value=None), \
+                patch.object(self.app.profiles, "seal", return_value="fixture") as seal:
+            async with httpx.AsyncClient(transport=transport, base_url=origin,
+                                         headers={"origin": origin, "x-relay-profile": "1"}) as client:
+                operator = self.app.RAW_UI_PASSWORD
+                approval = {"passphrase": secrets.token_urlsafe(24), "operator": operator}
+                sign_in = await client.post("/api/login", json={"password": operator})
+                self.assertEqual(sign_in.status_code, 200)
+                with patch.object(self.app, "RAW_UI_PASSWORD", secrets.token_urlsafe(24)):
+                    rejected = await client.post("/api/profiles/seal", json=approval)
+                    self.assertEqual(rejected.status_code, 403)
+                    paused = await client.post("/api/login", json={"password": operator})
+                    self.assertEqual(paused.status_code, 429)
+                blocked = await client.post("/api/profiles/seal", json=approval)
+                self.assertEqual(blocked.status_code, 429)
+                self.assertEqual(blocked.headers["retry-after"], "2")
+                seal.assert_not_called()
+                now += 2
+                approved = await client.post("/api/profiles/seal", json=approval)
+                self.assertEqual(approved.status_code, 200)
+                self.assertEqual(approved.json(), {"archive": "fixture"})
+                seal.assert_called_once()
+
     async def test_unexpected_restore_error_keeps_conflict_status(self):
         marker = secrets.token_urlsafe(18)
         transport = httpx.ASGITransport(app=self.app.app)

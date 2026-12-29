@@ -128,7 +128,7 @@ Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
 
 Ustaw `RELAY_UI_PASSWORD` przed uruchomieniem kontenera. Jeśli zostawisz je puste, przy każdym starcie aplikacja zapisze nowe hasło w pliku `/run/relay/ui-password` dostępnym tylko dla administratora kontenera (0600). Odczytaj je prywatnie lub ustaw stałą wartość w lokalnym `.env` i odtwórz kontener. Nie dołączaj pliku do diagnostyki. Po zmianie adresu Quick Tunnel poczekaj na propagację DNS.
 
-Użyj unikalnego, losowo wygenerowanego hasła operatora. Kolejne błędne logowania powodują czasową przerwę dla danego klienta i dla całego procesu. Czas oczekiwania podaje panel oraz nagłówek Retry-After odpowiedzi HTTP 429. Udane logowanie zeruje licznik klienta. Restart usługi zeruje limity.
+Użyj unikalnego, losowo wygenerowanego hasła operatora. Logowanie i eksport profilu korzystają ze wspólnego limitu prób. Kolejne błędne potwierdzenia hasła powodują czasową przerwę dla danego klienta i dla całego procesu. Czas oczekiwania podaje panel oraz nagłówek Retry-After odpowiedzi HTTP 429. Poprawne potwierdzenie zeruje licznik klienta. Restart usługi zeruje limity.
 
 ---
 
