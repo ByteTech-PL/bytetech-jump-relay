@@ -21,7 +21,9 @@ $stub | Add-Member -MemberType ScriptMethod -Name GetAsync -Value {
     if ($this.Problem) {
         $result.SetException($this.Problem)
     } else {
-        $result.SetResult([System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$this.Status))
+        # Windows PowerShell 5.1 can receive HTTP 429 but its enum lacks a named value.
+        $statusCode = [System.Enum]::ToObject([System.Net.HttpStatusCode], [int]$this.Status)
+        $result.SetResult([System.Net.Http.HttpResponseMessage]::new($statusCode))
     }
     return $result.Task
 }
