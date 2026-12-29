@@ -74,6 +74,16 @@ class WebsiteBudgetTests(unittest.IsolatedAsyncioTestCase):
             result = await self.fetch(Stream([b"data"]), {"content-encoding": "unknown"})
             self.assertEqual(result.status_code, 502)
 
+    async def test_gzip_spans_multiple_decode_blocks(self):
+        data = bytes(range(256)) * 600
+        compressed = gzip.compress(data)
+        with patch.object(websites, "_MAX_BODY", len(data)):
+            stream = Stream([compressed])
+            response = await self.fetch(stream, {"content-encoding": "gzip"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.body, data)
+            self.assertTrue(stream.closed)
+
     async def test_timeout_and_cancellation_free_the_slot(self):
         pool = asyncio.Semaphore(1)
         with patch.object(websites, "_TRANSFERS", pool):
