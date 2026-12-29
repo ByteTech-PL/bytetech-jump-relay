@@ -1202,7 +1202,7 @@ async def profile_operation(operation: str, request: Request) -> JSONResponse:
         raise HTTPException(400, "profile_input") from None
     if len(body.passphrase.strip()) < 12:
         raise HTTPException(400, "profile_input")
-    if operation == "seal" and not _verify_operator(request, body.operator):
+    if not body.operator or not _verify_operator(request, body.operator):
         raise HTTPException(403, "profile_operator")
     async with _PROFILE_JOBS:
         if operation == "seal":

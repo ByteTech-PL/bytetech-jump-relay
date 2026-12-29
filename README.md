@@ -17,7 +17,7 @@ Version **2.5.0** includes an authenticated Web UI with a **Windows / Linux & ma
 - Select **PL** or **EN** at sign-in or in the dashboard header. The browser remembers the selection.
 - Open **Profiles → Save and export**. Confirm the operator password and choose a different, long profile passphrase (at least 12 characters). **Save locally** stores an encrypted copy in this browser at the current panel address. **Export .btjr** downloads a portable file. Saved copies can be downloaded or deleted later.
 - A snapshot includes non-revoked slots and their forwards, protocols, destination hosts and ports, usernames and forwarding passwords currently held in memory. It excludes the panel password, login sessions, SSH keys, tokens and live connections.
-- Under **Profiles → Open and import**, choose a saved copy or a file, enter the passphrase and preview the contents without exposing passwords. Review the destinations before selecting **Restore**. Import only trusted files.
+- Select **Profiles → Open and import**. Choose a saved copy or a file, enter the profile passphrase and confirm your operator password. Check the destinations in the preview. Enter the operator password again and select **Restore**. Import only trusted files.
 - Fresh slots get new credentials. Local ports may change. Run the new client commands for fresh slots. If the exact configuration is still present after a restart, restore only fills missing passwords in memory. Conflicting configurations are rejected.
 - Export before switching computers, Quick Tunnel addresses or ports, or recreating a container. Local copies are scoped to one browser and origin. Clearing site data removes them. Use HTTPS or loopback. Changing the operator password does not change existing file passphrases.
 - The Relay server encrypts and decrypts profiles in memory. BTJR1 uses AES-256-GCM with a fresh random 96-bit nonce, PBKDF2-HMAC-SHA256 with 600,000 iterations and a random 128-bit salt. Files are limited to 128 KiB. There is no passphrase recovery. Copies can restore configurations even after a session is ended. Protect them and delete obsolete ones.
@@ -128,7 +128,7 @@ Copy `.env.example` to `.env` to override defaults:
 
 Set `RELAY_UI_PASSWORD` before starting the container. If left empty, each start creates a new password in `/run/relay/ui-password`, readable only by the container administrator (0600). Read it privately or set a persistent value in the local `.env` and recreate the container. Keep this file out of diagnostics. Allow time for DNS propagation when the Quick Tunnel address changes.
 
-Use a unique, randomly generated operator password. Sign-in and profile export share one retry budget. Repeated failed confirmations trigger a temporary pause per client and across the relay process. Check the wait time on the dashboard or the HTTP 429 Retry-After header. Successful verification clears the client's failures. Limits reset when the service restarts.
+Use a unique, randomly generated operator password. Sign-in, profile export, preview and restore share one retry budget. Repeated failed confirmations trigger a temporary pause per client and across the relay process. Check the wait time on the dashboard or the HTTP 429 Retry-After header. Successful verification clears the client's failures. Limits reset when the service restarts.
 
 ---
 
@@ -241,6 +241,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 ## 8. API Overview
 
 The dashboard accepts up to 16 KiB per form, 160,000 bytes for a profile request and 8 MiB per website upload. The server allows 30 seconds to receive a body. Use a smaller request after HTTP 413, retry after HTTP 408 or wait for the period specified by the Retry-After header when the service returns HTTP 503.
+
+The profile API requires the current dashboard password in the `operator` field on save, preview and restore. Existing `.btjr` files retain their format.
 
 For dashboard requests that change state, including sign-in and sign-out, send an `Origin` matching the dashboard scheme, host and port. The browser does this automatically. Interactive browser sessions use the same check. Native slot connections use their own token. Behind a reverse proxy, preserve `Host` and set `FORWARDED_ALLOW_IPS` to the IP addresses of trusted proxies only.
 

@@ -100,6 +100,35 @@ async function check(browser) {
   assert.equal((await api("forwards")).forwards[1].ssh_fingerprint, fingerprint);
   await page.reload();
   await target.locator("[data-open-term]").waitFor();
+  const profileSecret = require("node:crypto").randomBytes(18).toString("hex");
+  const approve = page.locator("#profile-load [name=operator]");
+  for (const language of ["en", "pl"]) {
+    await page.locator(`#app-view [data-language="${language}"]`).click();
+    await page.click("#open-profiles");
+    await page.fill("#profile-save [name=operator]", process.env.RELAY_UI_PASSWORD);
+    await page.fill("#profile-save [name=passphrase]", profileSecret);
+    await page.fill("#profile-save [name=repeat]", profileSecret);
+    await page.click("#profile-save [value=save]");
+    await page.locator("#profile-load").waitFor();
+    await page.fill("#profile-load [name=passphrase]", profileSecret);
+    await approve.fill(process.env.RELAY_UI_PASSWORD);
+    await page.click("#profile-preview");
+    await page.locator("#profile-review").waitFor();
+    assert.ok((await approve.inputValue()) === "");
+    assert.ok(!(await approve.evaluate(el => el.validity.valid)));
+    const note = language === "en" ? "operator password again" : "ponownie hasło operatora";
+    assert.ok((await page.locator("#profile-approval-note").innerText()).includes(note));
+    await approve.fill(process.env.RELAY_UI_PASSWORD);
+    if (language === "en") {
+      await page.click("#profile-close");
+    } else {
+      const completed = page.waitForResponse(r=>r.url().endsWith("/api/profiles/restore"));
+      await page.click("#profile-apply");
+      assert.equal((await completed).status(), 200);
+    }
+    await page.locator("#profiles").waitFor({state:"hidden"});
+    await page.waitForFunction(()=>document.querySelector("#profile-load [name=operator]").value === "");
+  }
   let outcome = 500;
   await page.route("**/api/slots", route => {
     if (route.request().method() !== "POST") return route.continue();

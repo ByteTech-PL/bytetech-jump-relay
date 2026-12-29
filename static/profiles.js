@@ -37,8 +37,11 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
   }
 
   function clearPreview() {
+    if (reviewed) load.elements.operator.value = "";
     reviewed = null;
     get("review").hidden = true;
+    get("operator-label").hidden = false;
+    load.elements.operator.disabled = false;
     get("summary").replaceChildren();
     get("impact").textContent = "";
     get("preview").hidden = false;
@@ -46,6 +49,7 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
   }
 
   function syncSource() {
+    load.elements.operator.value = "";
     clearPreview();
     get("export").disabled = get("delete").disabled = !list.value;
   }
@@ -160,14 +164,20 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
 
   load.onsubmit = event => {
     event.preventDefault();
+    if (reviewed) {
+      if (reviewed.mode !== "conflict") get("apply").focus();
+      return;
+    }
     run(async current => {
+      const operator = load.elements.operator.value;
+      load.elements.operator.value = "";
       const input = file.files[0];
       if (input && input.size > maxBytes) throw new Error("profile_size");
       const archive = input ? await input.text() : list.value && localStorage.getItem(list.value);
       if (!current()) return;
       if (!archive) throw new Error("profile_select");
       if (!archive.startsWith("BTJR1.") || archive.length > maxBytes) throw new Error("profile_invalid");
-      const summary = await request("preview", {archive, passphrase:load.elements.passphrase.value});
+      const summary = await request("preview", {archive, operator, passphrase:load.elements.passphrase.value});
       if (!current()) return;
       clearPreview();
       const box = get("summary");
@@ -192,6 +202,9 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
       get("review").hidden = false;
       get("store").hidden = !input;
       get("apply").hidden = mode === "conflict";
+      get("approval-note").hidden = mode === "conflict";
+      get("operator-label").hidden = mode === "conflict";
+      load.elements.operator.disabled = mode === "conflict";
       get("impact").textContent = mode === "new"
         ? t("Powstaną nowe sloty i przekierowania. Porty mogą się zmienić. Uruchom nowe polecenia na hostach.", "New slots and forwards will be created. Ports may change. Run the new commands on the hosts.")
         : mode === "unlock"
@@ -209,13 +222,17 @@ window.initRelayProfiles = ({ apiFetch, refreshAll, showToast, counts }) => {
       message(t("Zapisano zaszyfrowaną kopię.", "Encrypted copy saved."));
     } catch (error) { failure(error); }
   };
-  get("apply").onclick = () => run(async current => {
-    if (!reviewed) throw new Error("profile_select");
-    await request("restore", {...reviewed, passphrase:load.elements.passphrase.value});
-    if (current()) {
-      dialog.close();
-      showToast(t("Przywrócono profil.", "Profile restored."));
-    }
-    await refreshAll();
-  });
+  get("apply").onclick = () => {
+    if (!reviewed || reviewed.mode === "conflict" || !load.reportValidity()) return;
+    run(async current => {
+      const operator = load.elements.operator.value;
+      load.elements.operator.value = "";
+      await request("restore", {...reviewed, operator, passphrase:load.elements.passphrase.value});
+      if (current()) {
+        dialog.close();
+        showToast(t("Przywrócono profil.", "Profile restored."));
+      }
+      await refreshAll();
+    });
+  };
 };

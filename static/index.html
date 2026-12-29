@@ -331,11 +331,13 @@
         </div>
         <label>Importuj zaszyfrowany plik<input class="bt-input" id="profile-file" type="file" accept=".btjr"></label>
         <label>Hasło profilu<input class="bt-input" name="passphrase" type="password" autocomplete="off" maxlength="256" required></label>
+        <label id="profile-operator-label">Potwierdź hasło operatora<input class="bt-input" type="password" name="operator" autocomplete="off" maxlength="1024" required></label>
         <button id="profile-preview" type="submit" class="btn btn-primary bt-button">Odszyfruj i pokaż</button>
         <section id="profile-review" hidden>
           <h3>Zawartość profilu</h3>
           <div id="profile-summary"></div>
           <p id="profile-impact"></p>
+          <p id="profile-approval-note">Przed przywróceniem wpisz ponownie hasło operatora.</p>
           <div class="profile-actions">
             <button type="button" id="profile-store" class="btn btn-ghost">Zapisz kopię</button>
             <button type="button" id="profile-apply" class="btn btn-primary bt-button">Przywróć</button>

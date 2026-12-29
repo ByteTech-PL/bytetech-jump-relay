@@ -17,7 +17,7 @@ Wersja **2.5.0** zawiera panel WWW chroniony logowaniem z przełącznikiem **`Wi
 - Wybierz **PL** lub **EN** na ekranie logowania lub w nagłówku panelu. Wybrany język zostaje w tej przeglądarce.
 - Wybierz **Profile → Zapis i eksport**. Potwierdź hasło operatora i podaj inne, długie hasło profilu (minimum 12 znaków). **Zapisz lokalnie** umieszcza zaszyfrowaną kopię w przeglądarce pod obecnym adresem panelu. **Eksportuj .btjr** pobiera przenośny plik. Kopię z listy można później pobrać lub usunąć.
 - Zapis obejmuje niezakończone sloty i ich przekierowania, protokoły, hosty, porty docelowe, loginy oraz hasła dostępne w pamięci forwardera w momencie zapisu. Nie przenosi hasła panelu, sesji logowania, kluczy SSH, tokenów ani aktywnych połączeń.
-- **Profile → Otwórz i importuj** pozwala wybrać lokalną kopię albo plik, wpisać hasło, odszyfrować profil i zobaczyć listę bez ujawniania haseł. Sprawdź hosty przed kliknięciem **Przywróć**. Otwieraj wyłącznie zaufane kopie.
+- Wybierz **Profile → Otwórz i importuj**. Wskaż kopię lub plik, wpisz hasło profilu i potwierdź hasło operatora. Sprawdź podgląd hostów. Wpisz ponownie hasło operatora i wybierz **Przywróć**. Otwieraj wyłącznie zaufane kopie.
 - Nowe sloty dostają świeże dane dostępowe. Lokalne porty mogą się zmienić. Ponownie uruchom polecenia klienta dla nowych slotów. Przy identycznej konfiguracji po restarcie można uzupełnić brakujące hasła w pamięci. Przy konflikcie panel odmawia nadpisania konfiguracji.
 - Przed zmianą komputera, adresu Quick Tunnel, portu albo odtworzeniem kontenera wyeksportuj plik. Kopia lokalna jest przypisana do przeglądarki i adresu, a wyczyszczenie danych witryny ją usuwa. Profil wymaga HTTPS lub adresu pętli zwrotnej. Zmiana hasła operatora nie zmienia hasła już zapisanego pliku.
 - Serwer Relay szyfruje i odszyfrowuje profile w pamięci. Format BTJR1 używa AES-256-GCM z unikatowym losowym nonce 96 bitów, PBKDF2-HMAC-SHA256 z 600 000 iteracji oraz losowej soli 128 bitów. Limit pliku to 128 KiB. Hasła profilu nie można odzyskać. Kopia może odtworzyć konfigurację nawet po zakończeniu sesji. Zadbaj o jej ochronę i usuń niepotrzebne kopie.
@@ -128,7 +128,7 @@ Skopiuj `.env.example` do `.env`, jeśli chcesz ustawić własne parametry:
 
 Ustaw `RELAY_UI_PASSWORD` przed uruchomieniem kontenera. Jeśli zostawisz je puste, przy każdym starcie aplikacja zapisze nowe hasło w pliku `/run/relay/ui-password` dostępnym tylko dla administratora kontenera (0600). Odczytaj je prywatnie lub ustaw stałą wartość w lokalnym `.env` i odtwórz kontener. Nie dołączaj pliku do diagnostyki. Po zmianie adresu Quick Tunnel poczekaj na propagację DNS.
 
-Użyj unikalnego, losowo wygenerowanego hasła operatora. Logowanie i eksport profilu korzystają ze wspólnego limitu prób. Kolejne błędne potwierdzenia hasła powodują czasową przerwę dla danego klienta i dla całego procesu. Czas oczekiwania podaje panel oraz nagłówek Retry-After odpowiedzi HTTP 429. Poprawne potwierdzenie zeruje licznik klienta. Restart usługi zeruje limity.
+Użyj unikalnego, losowo wygenerowanego hasła operatora. Logowanie, eksport, podgląd i przywracanie profilu korzystają ze wspólnego limitu prób. Kolejne błędne potwierdzenia hasła powodują czasową przerwę dla danego klienta i dla całego procesu. Czas oczekiwania podaje panel oraz nagłówek Retry-After odpowiedzi HTTP 429. Poprawne potwierdzenie zeruje licznik klienta. Restart usługi zeruje limity.
 
 ---
 
@@ -241,6 +241,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 ## 8. API (skrót)
 
 Limit formularza panelu to 16 KiB, żądania profilu 160 000 bajtów, a danych wysyłanych do strony 8 MiB. Serwer czeka na dane do 30 sekund. Po HTTP 413 zmniejsz żądanie. Po HTTP 408 ponów próbę. Przy HTTP 503 odczekaj czas podany w Retry-After.
+
+Przy zapisie, podglądzie i odtworzeniu profilu API wymaga pola `operator` z aktualnym hasłem panelu. Dotychczasowe pliki `.btjr` zachowują swój format.
 
 Dla żądań zmieniających stan, w tym logowania i wylogowania, podaj `Origin` zgodny ze schematem, hostem i portem panelu. Przeglądarka robi to automatycznie. Taka sama kontrola obowiązuje w konsoli przeglądarkowej. Natywne połączenie slotu ma własny token. Za serwerem pośredniczącym zachowaj `Host` i ustaw `FORWARDED_ALLOW_IPS` wyłącznie na adresy zaufanych serwerów pośredniczących.
 

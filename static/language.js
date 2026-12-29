@@ -68,6 +68,7 @@ window.relayLanguage = (() => {
     "Otwórz i importuj": "Open and import",
     "Profil zawiera niezakończone sloty oraz ich przekierowania z loginami i hasłami. Klucze SSH, tokeny i hasło operatora pozostają poza plikiem.": "Profiles include open slots and their forwards with usernames and passwords. The file excludes SSH keys, tokens and your operator password.",
     "Potwierdź hasło operatora": "Confirm operator password",
+    "Przed przywróceniem wpisz ponownie hasło operatora.": "Enter the operator password again before restoring.",
     "Osobne hasło profilu": "Separate profile passphrase",
     "Minimum 12 znaków": "At least 12 characters",
     "Powtórz hasło profilu": "Repeat profile passphrase",
