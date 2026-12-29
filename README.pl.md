@@ -57,7 +57,7 @@ Porty na Twoim hoście (wyłącznie 127.0.0.1)
 
 ### Co dzieje się na zdalnym hoście Linux / macOS (`/sh/<grant>`)
 1. Sprawdza obecność wbudowanych narzędzi `ssh`, `curl` i `python3` (zero pakietów `pip`, zero zewnętrznych binarek).
-2. Tworzy prywatny katalog tymczasowy (`mktemp -d`) z `trap cleanup EXIT INT TERM`, który po wyjściu kasuje klucz, `known_hosts` i skrypt proxy.
+2. Tworzy prywatny katalog tymczasowy (0700). Klucz, wpis zaufanego hosta, ustawienia sesji i skrypt pomocniczy mają uprawnienia 0600. Klient odczytuje adresy sesji z prywatnych plików i usuwa katalog po zakończeniu pracy lub przerwaniu procesu.
 3. Generuje w nim czyste stdlib proxy **RFC 6455 WebSocket over TLS** (`ws_proxy.py`, TLS 1.2+ z weryfikacją certyfikatu i nazwy hosta, obsługa `Ping`/`Pong` oraz `ssl.SSLSocket.pending()`).
 4. Wykrywa system (`uname -s`): na **macOS (`Darwin`)** na porcie `rdp` slotu przekierowuje **Screen Sharing / VNC (`127.0.0.1:5900`)**; na **Linuxie** `127.0.0.1:3389`. Dynamiczny `SOCKS5`, `WinRM` i `SSH` (`22`) działają tak samo.
 5. Działa w pętli auto-reconnect (backoff 3–15 s), sprawdzając `GET /api/slot-alive/<token>` — po zdalnym **`KILL`** (`401`) sam kończy pracę i sprząta pliki tymczasowe.

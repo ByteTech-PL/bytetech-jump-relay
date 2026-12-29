@@ -57,7 +57,7 @@ Local Ports on Your Host (127.0.0.1 only)
 
 ### What Happens on the Remote Linux / macOS Host (`/sh/<grant>`)
 1. Checks built-in `ssh`, `curl`, and `python3` (zero `pip` packages, zero external downloads).
-2. Creates a private temp directory (`mktemp -d`) with `trap cleanup EXIT INT TERM` that removes the temporary key, `known_hosts`, and proxy script on exit.
+2. Creates a private temporary directory (0700). The key, host verification file, session settings and helper have mode 0600. The client reads its session addresses from these files and removes the directory on exit, interruption or termination.
 3. Writes an embedded pure-stdlib **RFC 6455 WebSocket-over-TLS** `ProxyCommand` (`ws_proxy.py`, TLS 1.2+ with certificate and hostname verification, handles `Ping`/`Pong` and `ssl.SSLSocket.pending()`).
 4. Detects OS (`uname -s`): on **macOS (`Darwin`)**, forwards **Screen Sharing / VNC (`127.0.0.1:5900`)** on the slot's `rdp` port; on **Linux**, forwards `127.0.0.1:3389`. Dynamic `SOCKS5`, `WinRM`, and `SSH` (`22`) are forwarded identically.
 5. Loops with auto-reconnect (3–15s backoff), checking `GET /api/slot-alive/<token>` — exits cleanly on `401` after remote **`KILL`**.
