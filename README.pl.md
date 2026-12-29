@@ -190,6 +190,7 @@ W sekcji **Forwarder usług** wybierz slot i podaj zdalny adres. Etykieta, login
 2. Wybierz ikonę ołówka. Możesz zmienić każdy port lub dodać do pięciu własnych usług. Zmiana celu wymaga zamknięcia aktywnych połączeń. Dla równoległych usług użyj osobnych wpisów.
    Zapisane usługi pojawią się w grupie **Z innych hostów** w pozostałych wierszach, także nowych. Wybór kopiuje tylko nazwę, protokół i port. Lokalne nazwy mają pierwszeństwo. Każdą kopię możesz edytować niezależnie. Usługa jest dostępna, dopóki ma ją przynajmniej jeden aktywny host.
 3. Puste pole hasła zachowuje wartość. Aby ją usunąć, zaznacz odpowiednią opcję. Zmiana hosta, slotu lub użytkownika wymaga ponownego podania hasła albo jego usunięcia. Poprzednie zaszyfrowane kopie pozostają bez zmian, więc po edycji wyeksportuj nowy profil.
+   Nazwy kont mogą zawierać litery, cyfry, spacje między wyrazami oraz znaki `._+@\-`. Obsługiwane są nazwy lokalne, `DOMENA\użytkownik` i `użytkownik@example.org`. Nie zaczynaj nazwy łącznikiem. Przed przywróceniem profilu sprawdź nazwę widoczną obok celu. Jeśli stary wpis wymaga poprawy, wybierz edycję i wprowadź prawidłowy login.
 4. Najedź na ikonę lub przejdź do niej tabulatorem. Komenda klienta i polecenie z hasłem to osobne akcje. Stan jest wynikiem ostatniej próby połączenia, nie potwierdzeniem logowania. Kropka udostępnia szczegóły pomiaru i poprzedniego błędu. Kliknięcie adresu kopiuje go razem z portem.
 
 Alternatywnie w repozytorium pozostawiony jest samodzielny skrypt [`proxy-fwd.ps1`](proxy-fwd.ps1) (czysty PowerShell/.NET):

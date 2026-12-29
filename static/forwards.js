@@ -92,7 +92,9 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     const link = (kind, href, title) =>
       `<a class="bt-tool bt-tool--primary" href="${href}" target="_blank" rel="noopener noreferrer" ${hints(title)}>${icon(kind)}</a>`;
     const actions = [];
-    if (f.slot_status !== "revoked") {
+    if (f.slot_status !== "revoked" && !f.client_cmd) {
+      actions.push(button("edit","edit-fwd",t("Popraw nazwę użytkownika", "Correct the account name")));
+    } else if (f.slot_status !== "revoked") {
       actions.push(button("command","client",t("Kopiuj komendę klienta","Copy client command")));
       actions.push(button("probe","probe-fwd",t("Test połączenia","Test connection")));
       if (f.proto === "ssh" && !f.ssh_fingerprint) {
@@ -328,7 +330,7 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
   const errorText = code => {
     const messages = {
       edit_slot:["Slot nie jest aktywny.", "Slot not active."],
-      edit_input:["Sprawdź host, porty i unikalne nazwy usług.", "Check the host, ports and unique service names."],
+      edit_input:["Sprawdź host, login, porty i unikalne nazwy usług.", "Check the host, account name, ports and unique service names."],
       edit_password:["Zmieniasz host, slot lub login. Podaj nowe hasło lub zaznacz usunięcie dotychczasowego.", "Host, slot or user changed. Enter a new password or remove the saved one."],
       edit_ssh_pin:["Sprawdź odcisk SHA256. Zmianę celu zapisz osobno.", "Check the SHA256 fingerprint. Save destination changes separately."],
       edit_stale:["Wpis został zmieniony. Otwórz edytor ponownie.", "This entry changed. Reopen the editor."],
@@ -408,7 +410,7 @@ window.initForwards = ({ apiFetch, copyText, escHtml, formatBytes, forwardError,
     }
     const copy = e.target.closest("[data-client]");
     const entry = getForwards().find(v=>v.id === copy?.dataset.client);
-    if (entry) copyText(entry.client_cmd,t("Skopiowano komendę klienta","Client command copied"));
+    if (entry?.client_cmd) copyText(entry.client_cmd,t("Skopiowano komendę klienta","Client command copied"));
     const status = e.target.closest(".bt-indicator");
     if (status) showHint(status);
   });

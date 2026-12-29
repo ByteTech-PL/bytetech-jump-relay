@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Fil
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 logging.basicConfig(
     level=logging.INFO,
@@ -471,15 +471,24 @@ def _client_ip_from_ws(ws: WebSocket) -> str:
     return "unknown"
 
 
+def _output_username(forward: dict) -> str:
+    user = forward.get("username", "")
+    if not profiles.valid_account(user):
+        raise HTTPException(409, "invalid_account")
+    return user
+
+
 def _build_client_cmd(proto: str, port: int, label: str, username: str = "") -> str:
+    if not profiles.valid_account(username):
+        return ""
     if proto == "ssh":
-        user = username.strip() or "user"
-        return f"ssh -p {port} {user}@127.0.0.1"
+        user = _ps_quote(username or "user")
+        return f"ssh -p {port} -l {user} 127.0.0.1"
     if proto == "rdp":
         return f"mstsc /v:127.0.0.1:{port}"
     if proto == "winrm":
-        if username.strip():
-            return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential {username.strip()}"
+        if username:
+            return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential {_ps_quote(username)}"
         return f"Enter-PSSession -ComputerName 127.0.0.1 -Port {port} -Credential (Get-Credential)"
     if proto == "https":
         return f"https://127.0.0.1:{port}"
@@ -916,10 +925,17 @@ async def operator_errors(request: Request, call_next):
 app.add_middleware(RequestLimits)
 
 
+def _validation_code(exc: RequestValidationError | ValidationError, fallback: str) -> str:
+    errors = exc.errors(include_input=False) if isinstance(exc, ValidationError) else exc.errors()
+    if any(item.get("loc") and item["loc"][-1] == "username" for item in errors):
+        return "invalid_account"
+    return fallback
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(_request: Request, _exc: RequestValidationError):
     # Keep the status and form guidance without returning submitted values.
-    return JSONResponse({"detail": "invalid_request"}, status_code=422)
+    return JSONResponse({"detail": _validation_code(_exc, "invalid_request")}, status_code=422)
 
 
 def _terminal_error(operation: str, english: bool) -> str:
@@ -942,7 +958,7 @@ class CreateForwardBody(BaseModel):
     target_host: str = Field(min_length=1, max_length=255)
     target_port: int = Field(ge=1, le=65535)
     proto: str = Field(default="tcp")
-    username: str = Field(default="", max_length=128)
+    username: profiles.AccountName = ""
     password: str = Field(default="", max_length=256)
 
 
@@ -1088,7 +1104,7 @@ def _profile_snapshot() -> profiles.Profile:
             profiles.Forward(
                 id=f.get("profile_ref", f["id"]), slot_id=refs[f["slot_id"]], label=f["label"],
                 target_host=f["target_host"], target_port=f["target_port"],
-                proto=f["proto"], username=f.get("username", ""),
+                proto=f["proto"], username=_output_username(f),
                 password=STATE.fwd_rt[f["id"]].password, service_list=f.get("service_list"),
             )
             for f in sorted(STATE.forwards.values(), key=lambda f: f["local_port"])
@@ -1218,6 +1234,8 @@ async def profile_operation(operation: str, request: Request) -> JSONResponse:
         else:
             try:
                 profile = await asyncio.to_thread(profiles.unseal, body.archive, body.passphrase)
+            except ValidationError as exc:
+                raise HTTPException(400, _validation_code(exc, "profile_invalid")) from None
             except (ValueError, InvalidTag):
                 raise HTTPException(400, "profile_invalid") from None
             if operation == "preview":
@@ -1411,7 +1429,7 @@ class ForwardPatch(profiles.Checked):
     label: Optional[str] = Field(default=None, max_length=261)
     slot_id: Optional[profiles.Identifier] = None
     target_host: Optional[str] = Field(default=None, min_length=1, max_length=255)
-    username: Optional[str] = Field(default=None, max_length=128)
+    username: Optional[profiles.AccountName] = None
     password: Optional[str] = Field(default=None, max_length=256, repr=False)
     clear_password: bool = False
     ssh_fingerprint: Optional[str] = Field(default=None, max_length=50)
@@ -1433,8 +1451,8 @@ async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
         raw.extend(chunk)
     try:
         body = ForwardPatch.model_validate_json(raw)
-    except ValueError:
-        raise HTTPException(400, "edit_input") from None
+    except ValidationError as exc:
+        raise HTTPException(400, _validation_code(exc, "edit_input")) from None
 
     async with STATE.lock:
         fwd = STATE.forwards.get(fwd_id)
@@ -1456,7 +1474,9 @@ async def api_edit_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
         host = body.target_host.strip() if body.target_host is not None else fwd["target_host"]
         if not SAFE_HOST_RE.fullmatch(host) or (body.clear_password and body.password):
             raise HTTPException(400, "edit_input")
-        user = body.username.strip() if body.username is not None else fwd.get("username", "")
+        user = body.username if body.username is not None else fwd.get("username", "")
+        if not profiles.valid_account(user):
+            raise HTTPException(400, "invalid_account")
         label = fwd["label"] if body.label is None else body.label.strip() or host
         new_password = "" if body.clear_password else body.password or rt.password
         identity_changed = (sid, host, user) != (fwd["slot_id"], fwd["target_host"], fwd.get("username", ""))
@@ -1503,7 +1523,7 @@ async def api_download_rdp(fwd_id: str, request: Request) -> Response:
     if not fwd:
         raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
     local_port = int(fwd["local_port"])
-    username = (fwd.get("username") or "").strip()
+    username = _output_username(fwd)
     lines = [
         f"full address:s:127.0.0.1:{local_port}",
         "screen mode id:i:2",
@@ -1540,7 +1560,7 @@ async def api_forward_quick_cmd(fwd_id: str, request: Request) -> Dict[str, Any]
     rt = STATE.fwd_rt.setdefault(fwd_id, ForwardRuntime())
     proto = fwd.get("proto", "tcp")
     port = int(fwd["local_port"])
-    username = (fwd.get("username") or "").strip()
+    username = _output_username(fwd)
     password = rt.password or ""
 
     if proto == "rdp":

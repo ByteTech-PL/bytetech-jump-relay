@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 MAGIC = b"BTJR\x01"
 MAX_FILE = 131072
@@ -14,6 +14,27 @@ MAX_REQUEST = 160000
 FORMAT = "BTJR1."
 Identifier = Annotated[str, Field(pattern=r"^[a-f0-9]{8}$")]
 Label = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+def valid_account(value: str) -> bool:
+    """Allow ordinary account names, UPNs and domain-qualified names."""
+    if not isinstance(value, str) or len(value) > 128:
+        return False
+    if not value:
+        return True
+    if value.startswith("-") or value.strip() != value:
+        return False
+    return (any(c.isalnum() for c in value) and
+            all(c.isalnum() or c in " ._+@\\-" for c in value))
+
+
+def _account(value: str) -> str:
+    if not valid_account(value):
+        raise ValueError("Invalid account name")
+    return value
+
+
+AccountName = Annotated[str, Field(max_length=128), AfterValidator(_account)]
 
 
 class Checked(BaseModel):
@@ -95,7 +116,7 @@ class Forward(Checked):
     target_port: int = Field(ge=1, le=65535)
     proto: ProtocolName
     service_list: ServiceList | None = None
-    username: str = Field(max_length=128)
+    username: AccountName
     password: str = Field(max_length=256, repr=False)
 
 
@@ -126,7 +147,7 @@ class Profile(Checked):
         return {
             "slots": [{"label": s.label, "forwards": [
                 {"label": f.label, "host": f.target_host, "port": f.target_port,
-                 "proto": f.proto, "has_password": bool(f.password),
+                 "proto": f.proto, "username": f.username, "has_password": bool(f.password),
                  "services": [s.model_dump() for s in services_for(f.model_dump(exclude={"password"})).services]}
                 for f in self.forwards if f.slot_id == s.id
             ]} for s in self.slots],
