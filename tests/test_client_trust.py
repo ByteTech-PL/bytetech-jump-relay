@@ -127,6 +127,11 @@ class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
         for output in unix.text.splitlines():
             if output.strip().startswith("printf"):
                 self.assertNotIn("$WS_URL", output)
+        self.assertIn(self.app.WINDOWS_STATUS, windows.text)
+        self.assertNotIn("curl.exe", windows.text)
+        self.assertEqual(windows.text.count("Test-BtSlotAlive -Url $AliveUrl -Client $StatusClient"), 2)
+        self.assertIn("$StatusClient.Dispose()", windows.text)
+        self.assertIn("$handler.AllowAutoRedirect = $false", windows.text)
         self.assertTrue("if ($Proxy.TrustFailed)" in windows.text)
         self.assertTrue("$PROXY_PY.tls-failed" in unix.text)
         self.assertFalse("ServerCertificateValidationCallback =" in windows.text)

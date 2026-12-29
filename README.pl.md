@@ -68,7 +68,7 @@ Porty na Twoim hoście (wyłącznie 127.0.0.1)
 3. Kompiluje w pamięci klasę C# 5 **`BtWssTcpProxy`** (zgodną z PowerShell 5.1 i PowerShell 7+), która wystawia lokalny socket loopback i tuneluje strumień TCP przez `ClientWebSocket` do `wss://<host>/ws/<slot_id>?token=<token>`.
 4. Zapisuje tymczasowy klucz prywatny **Ed25519** tego slotu do `%TEMP%\bt_relay_<id>.key` z restrykcyjnym ACL (`icacls`), wyłącznie dla bieżącego użytkownika.
 5. Uruchamia wbudowanego klienta `ssh.exe` z opcją `ExitOnForwardFailure=yes`, `ServerAliveInterval=10`, `ServerAliveCountMax=2` i czterema przekierowaniami wstecznymi (`SOCKS5`, `RDP`, `WinRM`, `SSH`).
-6. W pętli **auto-reconnect** po zerwaniu łącza sprawdza `GET /api/slot-alive/<token>`:
+6. Przed ponownym połączeniem PowerShell sprawdza stan slotu przez HTTPS. Korzysta z systemowej weryfikacji certyfikatów, odrzuca przekierowania i przechowuje adres kontroli w pamięci.
    - `200 OK` → ponawia połączenie z backoffem (3–15 s), a serwer automatycznie zwalnia poprzednią sesję trzymającą porty slotu;
    - `401 Unauthorized` (operator kliknął **`KILL`**) → kończy pętlę, zatrzymuje proxy i usuwa klucz tymczasowy w bloku `finally`.
 

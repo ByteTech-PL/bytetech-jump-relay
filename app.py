@@ -1704,6 +1704,9 @@ async def api_slot_alive(token: str) -> JSONResponse:
     )
 
 
+WINDOWS_STATUS = Path(__file__).with_name("windows_status.ps1").read_text(encoding="utf-8")
+
+
 @app.get("/s/{token}", response_class=PlainTextResponse)
 async def api_slot_script(token: str, request: Request) -> PlainTextResponse:
     slot = _download_slot(token, request)
@@ -1776,15 +1779,7 @@ if ($IsAdmin) {{
     Write-Host "[i] Brak uprawnien administratora - pomijam konfiguracje WinRM." -ForegroundColor DarkGray
 }}
 
-# Helper: check whether slot is still alive (returns $false on HTTP 401 KILL)
-function Test-BtSlotAlive {{
-    param([string]$Url)
-    $code = & curl.exe -q -s --proto '=https' --tlsv1.2 -o NUL -w "%{{http_code}}" --max-time 8 $Url 2>$null
-    if ($LASTEXITCODE -in 51,58,60,77,82,83,90,91) {{
-        throw 'TLS verification failed. Check the hostname and the approved certificate authority.'
-    }}
-    return ($code -ne '401')
-}}
+{WINDOWS_STATUS}
 
 # Compile classic C# 5 WebSocket <-> TCP loopback proxy (PS 5.1 & PS 7 compatible)
 if (-not ('BtWssTcpProxy' -as [type])) {{
@@ -1956,8 +1951,10 @@ $KeyMaterial = @'
 '@
 $KeyMaterial = ($KeyMaterial -replace "`r`n", "`n") + "`n"
 
+$StatusClient = $null
 $Proxy = $null
 try {{
+    $StatusClient = New-BtStatusClient
     # Write key as ASCII without BOM with LF line endings
     [System.IO.File]::WriteAllText($KeyPath, $KeyMaterial, (New-Object System.Text.ASCIIEncoding))
     [System.IO.File]::WriteAllText($KhPath, '{relay_identity}', (New-Object System.Text.ASCIIEncoding))
@@ -1971,7 +1968,7 @@ try {{
 
     $Backoff = 3
     while ($true) {{
-        if (-not (Test-BtSlotAlive -Url $AliveUrl)) {{
+        if (-not (Test-BtSlotAlive -Url $AliveUrl -Client $StatusClient)) {{
             Write-Host "[X] Slot zostal zakonczony (KILL) przez operatora. Konczenie." -ForegroundColor Red
             break
         }}
@@ -1998,7 +1995,7 @@ try {{
             throw 'WSS certificate verification failed. Confirm hostname and trust before reconnecting.'
         }}
         $Elapsed = ((Get-Date) - $StartTick).TotalSeconds
-        if (-not (Test-BtSlotAlive -Url $AliveUrl)) {{
+        if (-not (Test-BtSlotAlive -Url $AliveUrl -Client $StatusClient)) {{
             Write-Host "[X] Slot zostal zakonczony (KILL) przez operatora. Konczenie." -ForegroundColor Red
             break
         }}
@@ -2014,6 +2011,7 @@ try {{
     }}
 }}
 finally {{
+    if ($null -ne $StatusClient) {{ $StatusClient.Dispose() }}
     if ($null -ne $Proxy) {{
         try {{ $Proxy.Dispose() }} catch {{ }}
     }}
