@@ -7,9 +7,10 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
+from starlette.datastructures import Headers, URL
 
 
 class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
@@ -32,6 +33,44 @@ class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
         self.slot = app._new_slot("Synthetic operator label", 0)
         app.STATE.slots[self.slot["id"]] = self.slot
         self.transport = httpx.ASGITransport(app=app.app)
+
+    async def test_native_slot_checks_reject_invalid_input_without_state_changes(self):
+        before = self.slot.copy()
+        for value in (None, "", "ż", "x" * 257):
+            ws = AsyncMock()
+            ws.headers = Headers()
+            ws.url = URL("wss://relay.example.invalid")
+            ws.query_params = {} if value is None else {"token": value}
+            with patch.object(self.app.hmac, "compare_digest") as compare:
+                result = await self.app.api_slot_alive(value)
+                self.assertEqual(result.status_code, 401)
+                await self.app.ws_bridge(ws, self.slot["id"])
+                ws.close.assert_awaited_once_with(code=4001, reason="Unauthorized or revoked")
+                ws.accept.assert_not_awaited()
+                compare.assert_not_called()
+        self.assertEqual(self.slot, before)
+        self.assertEqual(self.app.STATE.slot_rt, {})
+        valid = await self.app.api_slot_alive(self.slot["token"])
+        self.assertEqual(valid.status_code, 200)
+
+    async def test_valid_slot_reaches_connection_acceptance(self):
+        ws = AsyncMock()
+        ws.headers = Headers()
+        ws.url = URL("wss://relay.example.invalid")
+        ws.query_params = {"token": self.slot["token"]}
+        ws.accept.side_effect = asyncio.CancelledError()
+        with patch.object(self.app, "_kill_sshd_for_ports", return_value=[]), \
+                self.assertRaises(asyncio.CancelledError):
+            await self.app.ws_bridge(ws, self.slot["id"])
+        ws.accept.assert_awaited_once()
+        ws.close.assert_not_awaited()
+
+    def test_slot_token_comparison_requires_two_valid_values(self):
+        current = self.slot["token"]
+        self.assertTrue(self.app._slot_token_matches(self.slot, current))
+        self.assertFalse(self.app._slot_token_matches(self.slot, current + "a"))
+        for stored in (None, "", "ż"):
+            self.assertFalse(self.app._slot_token_matches({"token": stored}, current))
 
     def test_require_https_with_a_fixed_origin(self):
         for origin in ("", "http://example.invalid", "https://example.invalid/path",

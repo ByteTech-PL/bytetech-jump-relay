@@ -1672,9 +1672,18 @@ async def api_delete_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
     return {"ok": True, "deleted": fwd_id}
 
 
+def _slot_token_matches(slot: dict, token: str) -> bool:
+    expected = slot.get("token")
+    if not isinstance(expected, str) or not expected or not expected.isascii():
+        return False
+    if not isinstance(token, str) or not token.isascii() or not 1 <= len(token) <= 256:
+        return False
+    return hmac.compare_digest(expected, token)
+
+
 def _find_slot_by_token(token: str) -> Optional[Dict[str, Any]]:
     for slot in STATE.slots.values():
-        if hmac.compare_digest(slot.get("token", ""), token):
+        if _slot_token_matches(slot, token):
             return slot
     return None
 
@@ -2365,7 +2374,7 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
     if (
         not slot
         or slot.get("status") == "revoked"
-        or not hmac.compare_digest(slot.get("token", ""), token)
+        or not _slot_token_matches(slot, token)
     ):
         await websocket.close(code=4001, reason="Unauthorized or revoked")
         return
