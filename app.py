@@ -190,6 +190,7 @@ class RelayState:
         self.cloudflared_task: Optional[asyncio.Task] = None
         self.started_at: float = time.time()
         self.lock = asyncio.Lock()
+        self.retiring: set[int] = set()
 
     def load(self) -> None:
         if not STATE_FILE.exists():
@@ -362,7 +363,7 @@ def _allocate_slot_index() -> int:
         if s.get("status") != "revoked"
     }
     for idx in range(SLOT_COUNT):
-        if idx not in used:
+        if idx not in used and idx not in STATE.retiring:
             return idx
     raise HTTPException(
         status_code=409,
@@ -692,6 +693,7 @@ class _Shutdown:
     def __init__(self):
         self.tasks = set()
         self.writers = set()
+        self.jobs = []
 
     async def __aenter__(self):
         return self
@@ -714,17 +716,37 @@ class _Shutdown:
         for ws in sockets:
             self.tasks.add(asyncio.create_task(ws.close(code=4001, reason="revoked")))
 
+    def reserve_cleanup(self, slot, result):
+        index = slot["slot_index"]
+        STATE.retiring.add(index)
+        self.jobs.append((STATE, index, list(slot["ports"].values()), result))
+
+    def _start_jobs(self):
+        # The state lock has been released. A slow OS task keeps the index
+        # reserved until it actually finishes, even after the response deadline.
+        workers = {}
+        for state, index, ports, result in self.jobs:
+            running = asyncio.get_running_loop().run_in_executor(None, _kill_sshd_for_ports, ports)
+            running.add_done_callback(lambda _, s=state, i=index: s.retiring.discard(i))
+            workers[running] = result
+            self.tasks.add(running)
+        return workers
+
     async def __aexit__(self, *_):
+        workers = self._start_jobs()
         if not self.tasks:
             return
         for task in self.tasks:
             task.add_done_callback(_consume_close)
         pending = self.tasks
         try:
-            _, pending = await asyncio.wait(self.tasks, timeout=_CLOSE_SECONDS)
+            done, pending = await asyncio.wait(self.tasks, timeout=_CLOSE_SECONDS)
+            for task in done.intersection(workers):
+                if not task.cancelled() and task.exception() is None:
+                    workers[task].update(killed_pids=task.result(), cleanup_pending=False)
         finally:
             if pending:
-                for task in pending:
+                for task in pending.difference(workers):
                     task.cancel()
                 for writer in self.writers:
                     writer.transport.abort()
@@ -834,16 +856,14 @@ def _revoke_locked(slot_id: str, closing: _Shutdown) -> Dict[str, Any]:
     for fid in stopped_fwds:
         closing.stop(STATE.fwd_rt.get(fid))
 
-    _sync_authorized_keys()
-    # Do not stop a new slot that reused ports from an earlier revocation.
-    killed_pids = _kill_sshd_for_ports(list(slot["ports"].values())) if active else []
-    return {
-        "slot_id": slot_id,
-        "status": "revoked",
-        "closed_ws": len(ws_list),
-        "killed_pids": killed_pids,
-        "stopped_forwards": stopped_fwds,
+    result = {
+        "slot_id": slot_id, "status": "revoked", "closed_ws": len(ws_list),
+        "killed_pids": [], "stopped_forwards": stopped_fwds, "cleanup_pending": active,
     }
+    if active:
+        closing.reserve_cleanup(slot, result)
+    _sync_authorized_keys()
+    return result
 
 
 async def _run_cloudflared_loop() -> None:
@@ -1161,6 +1181,8 @@ def _profile_snapshot() -> profiles.Profile:
 
 def _restore_mode(profile: profiles.Profile) -> str:
     if not any(s["status"] != "revoked" for s in STATE.slots.values()):
+        if STATE.retiring.intersection(range(len(profile.slots))):
+            return "conflict"
         if len(STATE.forwards) + len(profile.forwards) > FWD_PORT_END - FWD_PORT_START + 1:
             return "conflict"
         return "new"
@@ -1343,13 +1365,18 @@ async def api_delete_slot(slot_id: str, request: Request) -> Dict[str, Any]:
     _require_auth(request)
     async with _Shutdown() as closing, STATE.lock:
         result = _revoke_locked(slot_id, closing)
-        for fid in result["stopped_forwards"]:
-            STATE.forwards.pop(fid, None)
+        removed = {fid: STATE.forwards.pop(fid) for fid in result["stopped_forwards"]}
+        revoked = STATE.slots.pop(slot_id)
+        try:
+            STATE.save()
+        except OSError:
+            # The first save already revoked access. Preserve that snapshot.
+            STATE.slots[slot_id] = revoked
+            STATE.forwards.update(removed)
+            raise
+        for fid in removed:
             STATE.fwd_rt.pop(fid, None)
-        STATE.slots.pop(slot_id, None)
         STATE.slot_rt.pop(slot_id, None)
-        _sync_authorized_keys()
-        STATE.save()
     return {"ok": True, "deleted": slot_id}
 
 
@@ -2352,9 +2379,15 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
             await ws.close(code=4002, reason="replaced")
         except Exception:
             pass
+    if STATE.slots.get(slot_id) is not slot or slot.get("status") == "revoked":
+        await websocket.close(code=4001, reason="Revoked")
+        return
     _kill_sshd_for_ports(list(slot["ports"].values()))
 
     await websocket.accept()
+    if STATE.slots.get(slot_id) is not slot or slot.get("status") == "revoked":
+        await websocket.close(code=4001, reason="Revoked")
+        return
     rt.websockets.append(websocket)
     rt.client_ip = _client_ip_from_ws(websocket)
     rt.connected_since = time.time()

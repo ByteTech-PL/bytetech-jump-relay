@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -111,6 +112,61 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
         server.close.assert_called_once()
         writer.close.assert_called_once()
         writer.transport.abort.assert_called_once()
+
+    async def test_process_cleanup_cannot_block_other_work_or_reuse_a_slot(self):
+        started = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+        main_thread = threading.get_ident()
+        observations = []
+
+        def hold(_ports):
+            observations.append((threading.get_ident() != main_thread, self.state.lock.locked()))
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=2)
+            return []
+
+        self.process_cleanup.side_effect = hold
+        with patch.object(self.app, "_CLOSE_SECONDS", 0.1):
+            task = asyncio.create_task(self.app.api_kill_slot("test", None))
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                async with asyncio.timeout(1):
+                    async with self.state.lock:
+                        self.assertEqual(self.app._allocate_slot_index(), 1)
+                result = await asyncio.wait_for(task, 1)
+                self.assertEqual(observations, [(True, False)])
+                self.assertTrue(result["cleanup_pending"])
+                self.assertEqual(self.app._allocate_slot_index(), 1)
+                self.assertEqual(self.app._restore_mode(Mock(slots=[None], forwards=[])), "conflict")
+            finally:
+                release.set()
+        async with asyncio.timeout(2):
+            while self.state.retiring:
+                await asyncio.sleep(0.01)
+        self.assertEqual(self.app._allocate_slot_index(), 0)
+
+    async def test_failed_delete_keeps_the_saved_revocation(self):
+        save = self.state.save
+        calls = 0
+
+        def fail_final_write():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError()
+            save()
+
+        with patch.object(self.state, "save", side_effect=fail_final_write):
+            with self.assertRaises(OSError):
+                await self.app.api_delete_slot("test", None)
+        restored = self.app.RelayState()
+        restored.load()
+        self.assertEqual(self.state.slots, restored.slots)
+        self.assertEqual(self.state.forwards, restored.forwards)
+        self.assertEqual(self.state.slots["test"]["status"], "revoked")
+        self.assertIn("item", self.state.fwd_rt)
+        self.assertIn("test", self.state.slot_rt)
 
     async def test_failed_save_does_not_report_completion_or_remove_a_listener(self):
         _, server = await self.accept_callback()
