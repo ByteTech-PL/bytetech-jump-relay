@@ -143,6 +143,9 @@ class SlotRuntime:
 @dataclass
 class ForwardRuntime:
     server: Optional[asyncio.AbstractServer] = None
+    generation: int = 0
+    handlers: set[asyncio.Task] = field(default_factory=set, repr=False)
+    writers: set[asyncio.StreamWriter] = field(default_factory=set, repr=False)
     active_conns: int = 0
     bytes_in: int = 0
     bytes_out: int = 0
@@ -187,6 +190,7 @@ class RelayState:
         self.cloudflared_task: Optional[asyncio.Task] = None
         self.started_at: float = time.time()
         self.lock = asyncio.Lock()
+        self.retiring: set[int] = set()
 
     def load(self) -> None:
         if not STATE_FILE.exists():
@@ -359,7 +363,7 @@ def _allocate_slot_index() -> int:
         if s.get("status") != "revoked"
     }
     for idx in range(SLOT_COUNT):
-        if idx not in used:
+        if idx not in used and idx not in STATE.retiring:
             return idx
     raise HTTPException(
         status_code=409,
@@ -553,10 +557,7 @@ async def _probe_forward(fid: str) -> Dict[str, Any]:
     finally:
         if writer is not None:
             writer.close()
-            try:
-                await writer.wait_closed()
-            except Exception:
-                pass
+            await _finish_writer(writer)
     return {
         "probe_ok": rt.probe_ok,
         "probe_ms": rt.probe_ms,
@@ -672,30 +673,102 @@ async def _socks5_connect(
         else:
             raise RuntimeError(f"SOCKS5 invalid ATYP=0x{atyp:02x}")
         return reader, writer
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         writer.close()
-        try:
-            await writer.wait_closed()
-        except Exception:
-            pass
+        await _finish_writer(writer)
         raise
+
+
+_CLOSE_SECONDS = 1.0
+
+
+def _consume_close(task: asyncio.Task) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        _event("connection_cleanup", "failed", logging.WARNING)
+
+
+class _Shutdown:
+    """Detach resources synchronously, then drain them after releasing STATE.lock."""
+
+    def __init__(self):
+        self.tasks = set()
+        self.writers = set()
+        self.jobs = []
+
+    async def __aenter__(self):
+        return self
+
+    def stop(self, rt: Optional[ForwardRuntime]) -> None:
+        if rt is None or rt.server is None:
+            return
+        server, rt.server = rt.server, None
+        rt.generation += 1
+        server.close()
+        self.tasks.add(asyncio.create_task(server.wait_closed()))
+        self.writers.update(rt.writers)
+        for writer in tuple(rt.writers):
+            writer.close()
+        for task in tuple(rt.handlers):
+            task.cancel()
+            self.tasks.add(task)
+
+    def close_websockets(self, sockets):
+        for ws in sockets:
+            self.tasks.add(asyncio.create_task(ws.close(code=4001, reason="revoked")))
+
+    def reserve_cleanup(self, slot, result):
+        index = slot["slot_index"]
+        STATE.retiring.add(index)
+        self.jobs.append((STATE, index, list(slot["ports"].values()), result))
+
+    def _start_jobs(self):
+        # The state lock has been released. A slow OS task keeps the index
+        # reserved until it actually finishes, even after the response deadline.
+        workers = {}
+        for state, index, ports, result in self.jobs:
+            running = asyncio.get_running_loop().run_in_executor(None, _kill_sshd_for_ports, ports)
+            running.add_done_callback(lambda _, s=state, i=index: s.retiring.discard(i))
+            workers[running] = result
+            self.tasks.add(running)
+        return workers
+
+    async def __aexit__(self, *_):
+        workers = self._start_jobs()
+        if not self.tasks:
+            return
+        for task in self.tasks:
+            task.add_done_callback(_consume_close)
+        pending = self.tasks
+        try:
+            done, pending = await asyncio.wait(self.tasks, timeout=_CLOSE_SECONDS)
+            for task in done.intersection(workers):
+                if not task.cancelled() and task.exception() is None:
+                    workers[task].update(killed_pids=task.result(), cleanup_pending=False)
+        finally:
+            if pending:
+                for task in pending.difference(workers):
+                    task.cancel()
+                for writer in self.writers:
+                    writer.transport.abort()
+                _event("connection_cleanup", "timeout", logging.WARNING)
+
+
+async def _finish_writer(writer: asyncio.StreamWriter) -> None:
+    try:
+        async with asyncio.timeout(_CLOSE_SECONDS):
+            await writer.wait_closed()
+    except Exception:
+        writer.transport.abort()
 
 
 async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRuntime] = None) -> None:
     fid = fwd["id"]
-    slot_id = fwd["slot_id"]
     local_port = int(fwd["local_port"])
-    target_host = fwd["target_host"]
-    target_port = int(fwd["target_port"])
-
     rt = runtime if runtime is not None else STATE.fwd_rt.setdefault(fid, ForwardRuntime())
     if rt.server is not None:
-        rt.server.close()
-        try:
-            await rt.server.wait_closed()
-        except Exception:
-            pass
-        rt.server = None
+        async with _Shutdown() as closing:
+            closing.stop(rt)
+    generation = rt.generation
 
     async def handle_client(
         c_reader: asyncio.StreamReader, c_writer: asyncio.StreamWriter
@@ -704,15 +777,19 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
         slot = STATE.slots.get(fwd["slot_id"])
         target_host = fwd["target_host"]
         target_port = fwd["target_port"]
-        if not slot or slot.get("status") == "revoked":
+        if generation != rt.generation or not slot or slot.get("status") == "revoked":
             c_writer.close()
             return
+        handler = asyncio.current_task()
+        rt.handlers.add(handler)
+        rt.writers.add(c_writer)
         socks_port = int(slot["ports"]["socks"])
         rt.active_conns += 1
         u_writer: Optional[asyncio.StreamWriter] = None
         try:
             started = time.monotonic()
             u_reader, u_writer = await _socks5_connect(socks_port, target_host, target_port)
+            rt.writers.add(u_writer)
             rt.record("connection", ms=max(1, int((time.monotonic() - started) * 1000)))
 
             async def pump(
@@ -741,65 +818,52 @@ async def _start_forward_server(fwd: Dict[str, Any], runtime: Optional[ForwardRu
             rt.record("connection", error=f"Connection failed [{ref}]")
         finally:
             rt.active_conns = max(0, rt.active_conns - 1)
-            for w in (c_writer, u_writer):
-                if w is not None:
-                    w.close()
-                    try:
-                        await w.wait_closed()
-                    except Exception:
-                        pass
+            writers = [w for w in (c_writer, u_writer) if w is not None]
+            try:
+                for writer in writers:
+                    writer.close()
+                await asyncio.gather(*(_finish_writer(w) for w in writers))
+            finally:
+                rt.handlers.discard(handler)
+                rt.writers.difference_update(writers)
 
     server = await asyncio.start_server(handle_client, "0.0.0.0", local_port)
     rt.server = server
     _event("forward", "started")
 
 
-async def _stop_forward_server(fid: str) -> None:
-    rt = STATE.fwd_rt.get(fid)
-    if rt and rt.server is not None:
-        rt.server.close()
-        try:
-            await rt.server.wait_closed()
-        except Exception:
-            pass
-        rt.server = None
-
-
-async def _kill_slot_internal(slot_id: str) -> Dict[str, Any]:
+def _revoke_locked(slot_id: str, closing: _Shutdown) -> Dict[str, Any]:
     slot = STATE.slots.get(slot_id)
     if not slot:
         raise HTTPException(status_code=404, detail="Nie znaleziono slotu.")
 
-    slot["status"] = "revoked"
-    slot["revoked_at"] = time.time()
-    _sync_authorized_keys()
+    active = slot["status"] != "revoked"
+    if active:
+        previous = slot.copy()
+        slot.update(status="revoked", revoked_at=time.time())
+        try:
+            STATE.save()
+        except OSError:
+            slot.clear()
+            slot.update(previous)
+            raise
 
     rt = STATE.slot_rt.setdefault(slot_id, SlotRuntime())
     ws_list = list(rt.websockets)
     rt.websockets.clear()
-    for ws in ws_list:
-        try:
-            await ws.close(code=4001, reason="revoked")
-        except Exception:
-            pass
+    closing.close_websockets(ws_list)
+    stopped_fwds = [fid for fid, fwd in STATE.forwards.items() if fwd.get("slot_id") == slot_id]
+    for fid in stopped_fwds:
+        closing.stop(STATE.fwd_rt.get(fid))
 
-    ports = list(slot["ports"].values())
-    killed_pids = _kill_sshd_for_ports(ports)
-
-    stopped_fwds: List[str] = []
-    for fid, fwd in list(STATE.forwards.items()):
-        if fwd.get("slot_id") == slot_id:
-            await _stop_forward_server(fid)
-            stopped_fwds.append(fid)
-
-    STATE.save()
-    return {
-        "slot_id": slot_id,
-        "status": "revoked",
-        "closed_ws": len(ws_list),
-        "killed_pids": killed_pids,
-        "stopped_forwards": stopped_fwds,
+    result = {
+        "slot_id": slot_id, "status": "revoked", "closed_ws": len(ws_list),
+        "killed_pids": [], "stopped_forwards": stopped_fwds, "cleanup_pending": active,
     }
+    if active:
+        closing.reserve_cleanup(slot, result)
+    _sync_authorized_keys()
+    return result
 
 
 async def _run_cloudflared_loop() -> None:
@@ -895,8 +959,9 @@ async def lifespan(_: FastAPI):
                 await STATE.cloudflared_task
             except asyncio.CancelledError:
                 pass
-        for fid in list(STATE.fwd_rt.keys()):
-            await _stop_forward_server(fid)
+        async with _Shutdown() as closing:
+            for runtime in STATE.fwd_rt.values():
+                closing.stop(runtime)
 
 
 app = FastAPI(title="ByteTech Jump Relay", lifespan=lifespan)
@@ -1116,6 +1181,8 @@ def _profile_snapshot() -> profiles.Profile:
 
 def _restore_mode(profile: profiles.Profile) -> str:
     if not any(s["status"] != "revoked" for s in STATE.slots.values()):
+        if STATE.retiring.intersection(range(len(profile.slots))):
+            return "conflict"
         if len(STATE.forwards) + len(profile.forwards) > FWD_PORT_END - FWD_PORT_START + 1:
             return "conflict"
         return "new"
@@ -1275,8 +1342,8 @@ async def api_create_slot(body: CreateSlotBody, request: Request) -> Dict[str, A
 @app.post("/api/slots/{slot_id}/kill")
 async def api_kill_slot(slot_id: str, request: Request) -> Dict[str, Any]:
     _require_auth(request)
-    async with STATE.lock:
-        res = await _kill_slot_internal(slot_id)
+    async with _Shutdown() as closing, STATE.lock:
+        res = _revoke_locked(slot_id, closing)
     return {"ok": True, **res}
 
 
@@ -1284,31 +1351,32 @@ async def api_kill_slot(slot_id: str, request: Request) -> Dict[str, Any]:
 async def api_kill_all(request: Request) -> Dict[str, Any]:
     _require_auth(request)
     results: List[Dict[str, Any]] = []
-    async with STATE.lock:
+    async with _Shutdown() as closing, STATE.lock:
         for sid, slot in list(STATE.slots.items()):
             if slot.get("status") != "revoked":
-                results.append(await _kill_slot_internal(sid))
-        for fid in list(STATE.fwd_rt.keys()):
-            await _stop_forward_server(fid)
+                results.append(_revoke_locked(sid, closing))
+        for runtime in STATE.fwd_rt.values():
+            closing.stop(runtime)
     return {"ok": True, "killed": results}
 
 
 @app.delete("/api/slots/{slot_id}")
 async def api_delete_slot(slot_id: str, request: Request) -> Dict[str, Any]:
     _require_auth(request)
-    async with STATE.lock:
-        if slot_id not in STATE.slots:
-            raise HTTPException(status_code=404, detail="Nie znaleziono slotu.")
-        await _kill_slot_internal(slot_id)
-        for fid, fwd in list(STATE.forwards.items()):
-            if fwd.get("slot_id") == slot_id:
-                await _stop_forward_server(fid)
-                STATE.forwards.pop(fid, None)
-                STATE.fwd_rt.pop(fid, None)
-        STATE.slots.pop(slot_id, None)
+    async with _Shutdown() as closing, STATE.lock:
+        result = _revoke_locked(slot_id, closing)
+        removed = {fid: STATE.forwards.pop(fid) for fid in result["stopped_forwards"]}
+        revoked = STATE.slots.pop(slot_id)
+        try:
+            STATE.save()
+        except OSError:
+            # The first save already revoked access. Preserve that snapshot.
+            STATE.slots[slot_id] = revoked
+            STATE.forwards.update(removed)
+            raise
+        for fid in removed:
+            STATE.fwd_rt.pop(fid, None)
         STATE.slot_rt.pop(slot_id, None)
-        _sync_authorized_keys()
-        STATE.save()
     return {"ok": True, "deleted": slot_id}
 
 
@@ -1591,13 +1659,16 @@ async def api_forward_quick_cmd(fwd_id: str, request: Request) -> Dict[str, Any]
 @app.delete("/api/forwards/{fwd_id}")
 async def api_delete_forward(fwd_id: str, request: Request) -> Dict[str, Any]:
     _require_auth(request)
-    async with STATE.lock:
+    async with _Shutdown() as closing, STATE.lock:
         if fwd_id not in STATE.forwards:
             raise HTTPException(status_code=404, detail="Nie znaleziono forwardu.")
-        await _stop_forward_server(fwd_id)
-        STATE.forwards.pop(fwd_id, None)
-        STATE.fwd_rt.pop(fwd_id, None)
-        STATE.save()
+        forward = STATE.forwards.pop(fwd_id)
+        try:
+            STATE.save()
+        except OSError:
+            STATE.forwards[fwd_id] = forward
+            raise
+        closing.stop(STATE.fwd_rt.pop(fwd_id, None))
     return {"ok": True, "deleted": fwd_id}
 
 
@@ -2308,9 +2379,15 @@ async def ws_bridge(websocket: WebSocket, slot_id: str) -> None:
             await ws.close(code=4002, reason="replaced")
         except Exception:
             pass
+    if STATE.slots.get(slot_id) is not slot or slot.get("status") == "revoked":
+        await websocket.close(code=4001, reason="Revoked")
+        return
     _kill_sshd_for_ports(list(slot["ports"].values()))
 
     await websocket.accept()
+    if STATE.slots.get(slot_id) is not slot or slot.get("status") == "revoked":
+        await websocket.close(code=4001, reason="Revoked")
+        return
     rt.websockets.append(websocket)
     rt.client_ip = _client_ip_from_ws(websocket)
     rt.connected_since = time.time()

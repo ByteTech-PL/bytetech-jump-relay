@@ -143,7 +143,7 @@ Use a unique, randomly generated operator password. Sign-in, profile export, pre
    - invalidates the slot token,
    - removes its public key from `authorized_keys`,
    - closes active WebSockets and kills any `sshd` child process holding its ports,
-   - stops attached SOCKS5 forwards,
+   - records the revocation before draining network connections and closes attached forwards within a shared cleanup deadline,
    - causes the remote script to receive `401` from `/api/slot-alive/<token>`, terminate cleanly, and delete its temporary key.
 
 ---

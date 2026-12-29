@@ -143,7 +143,7 @@ Użyj unikalnego, losowo wygenerowanego hasła operatora. Logowanie, eksport, po
    - unieważnia token slotu,
    - usuwa klucz publiczny z `authorized_keys`,
    - zamyka aktywny WebSocket i proces potomny `sshd` trzymający porty,
-   - zatrzymuje przypisane forwardy,
+   - zapisuje cofnięcie dostępu przed oczekiwaniem na zamknięcie połączeń i stosuje wspólny limit czasu dla zatrzymywanych przekierowań,
    - zdalny skrypt po otrzymaniu `401` z `/api/slot-alive/<token>` sam kończy działanie i kasuje klucz tymczasowy.
 
 ---
