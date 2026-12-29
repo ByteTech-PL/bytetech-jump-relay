@@ -2030,8 +2030,6 @@ SH_CLIENT_TEMPLATE = r"""#!/usr/bin/env bash
 set -u
 
 SLOT_ID='__SLOT_ID__'
-WS_URL='__WS_URL__'
-ALIVE_URL='__ALIVE_URL__'
 PORT_SOCKS='__PORT_SOCKS__'
 PORT_RDP='__PORT_RDP__'
 PORT_WINRM='__PORT_WINRM__'
@@ -2055,7 +2053,8 @@ else
   GUI_TARGET="127.0.0.1:3389"
 fi
 
-WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/bt_relay_${SLOT_ID}.XXXXXX")"
+umask 077
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/bt_relay_${SLOT_ID}.XXXXXX")" || exit 1
 KEY_PATH="$WORKDIR/id_ed25519"
 KH_PATH="$WORKDIR/known_hosts"
 PROXY_PY="$WORKDIR/ws_proxy.py"
@@ -2064,16 +2063,26 @@ cleanup() {
   rm -rf "$WORKDIR" >/dev/null 2>&1 || true
   printf '\033[90m[OK] Cleaned up temporary key and proxy.\033[0m\n'
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+chmod 700 "$WORKDIR" || exit 1
 
-umask 077
-cat <<'__BT_KEY_EOF__' > "$KEY_PATH"
+# Only the two private settings files contain the session addresses.
+cat > "$WORKDIR/session.url" <<'__BT_ADDRESS_EOF__' || exit 1
+__WS_URL__
+__BT_ADDRESS_EOF__
+cat > "$WORKDIR/status.conf" <<'__BT_STATUS_EOF__' || exit 1
+url = "__ALIVE_URL__"
+__BT_STATUS_EOF__
+
+cat <<'__BT_KEY_EOF__' > "$KEY_PATH" || exit 1
 __PRIV_KEY__
 __BT_KEY_EOF__
-chmod 600 "$KEY_PATH"
-printf '%s\n' '__RELAY_IDENTITY__' > "$KH_PATH"
+chmod 600 "$KEY_PATH" || exit 1
+printf '%s\n' '__RELAY_IDENTITY__' > "$KH_PATH" || exit 1
 
-cat <<'__BT_PROXY_EOF__' > "$PROXY_PY"
+cat <<'__BT_PROXY_EOF__' > "$PROXY_PY" || exit 1
 import base64
 import os
 import select
@@ -2213,10 +2222,10 @@ def _drain_frames(sock, buf):
 
 
 def main():
-    if len(sys.argv) < 2:
-        sys.exit(2)
-    ws_url = sys.argv[1]
     try:
+        private_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.url")
+        with open(private_file, encoding="ascii") as settings:
+            ws_url = settings.read().strip()
         sock, buf = _open_ws(ws_url)
     except ssl.SSLError:
         with open(__file__ + ".tls-failed", "w", encoding="ascii"):
@@ -2267,7 +2276,7 @@ __BT_PROXY_EOF__
 
 slot_alive() {
   local code status=0
-  code="$(curl -q -s --proto '=https' --tlsv1.2 -o /dev/null -w '%{http_code}' --max-time 8 "$ALIVE_URL" 2>/dev/null)" || status=$?
+  code="$(curl -q -s --proto '=https' --tlsv1.2 -o /dev/null -w '%{http_code}' --max-time 8 --config "$WORKDIR/status.conf" 2>/dev/null)" || status=$?
   case "$status" in
     51|58|60|77|82|83|90|91)
       printf '%s\n' 'TLS verification failed. Check hostname and certificate authority.' >&2
@@ -2301,7 +2310,7 @@ while true; do
     -o "UserKnownHostsFile=$KH_PATH" \
     -o ServerAliveInterval=10 \
     -o ServerAliveCountMax=2 \
-    -o "ProxyCommand=python3 '$PROXY_PY' '$WS_URL'" \
+    -o "ProxyCommand=python3 '$PROXY_PY'" \
     -R "0.0.0.0:${PORT_SOCKS}" \
     -R "0.0.0.0:${PORT_RDP}:${GUI_TARGET}" \
     -R "0.0.0.0:${PORT_WINRM}:127.0.0.1:5985" \

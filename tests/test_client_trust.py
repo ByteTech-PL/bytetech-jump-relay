@@ -105,6 +105,41 @@ class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.get(item["script_url"])).status_code, 401)
             self.assertFalse(self.app._serialize_slot(self.slot, {})["script_url"])
 
+    async def test_unix_private_settings_are_local_and_removed(self):
+        item = self.app._serialize_slot(self.slot, {})
+        async with httpx.AsyncClient(transport=self.transport) as client:
+            response = await client.get(item["sh_script_url"])
+        self.assertEqual(response.status_code, 200)
+        script = response.text
+        lines = [row for row in script.splitlines() if self.slot["token"] in row]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(row.startswith("wss://") for row in lines))
+        self.assertTrue(any(row.startswith('url = "https://') for row in lines))
+        self.assertIn('--config "$WORKDIR/status.conf"', script)
+        self.assertIn('open(private_file, encoding="ascii")', script)
+        self.assertFalse(any(key in script for key in ("$WS_URL", "$ALIVE_URL", "sys.argv[1]")))
+
+        # Only the file setup section runs. No connection code or external URLs.
+        setup = script.split("umask 077", 1)[1].split("\nslot_alive() {", 1)[0]
+        self.assertNotIn("ssh -N", setup)
+        checks = """
+mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+[ "$(mode "$WORKDIR")" = 700 ] || exit 3
+for f in session.url status.conf known_hosts id_ed25519 ws_proxy.py; do
+  [ -s "$WORKDIR/$f" ] || exit 4
+  [ "$(mode "$WORKDIR/$f")" = 600 ] || exit 5
+done
+"""
+        for status in (0, 19):
+            with tempfile.TemporaryDirectory() as parent:
+                data = "set -u\nSLOT_ID=fixture\numask 077" + setup + checks + f"exit {status}\n"
+                result = await asyncio.to_thread(
+                    subprocess.run, ["/bin/bash", "-s"], input=data, text=True,
+                    env={"TMPDIR": parent, "PATH": "/usr/bin:/bin"}, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, status)
+                self.assertFalse(self.slot["token"] in result.stderr + result.stdout)
+                self.assertEqual(os.listdir(parent), [])
+
     async def test_both_platforms_require_server_identity(self):
         item = self.app._serialize_slot(self.slot, {})
         for command in (item["ps_command"], item["sh_command"]):
@@ -139,7 +174,7 @@ class ClientTrustTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue("ssl.create_default_context()" in unix.text)
         self.assertTrue("server_hostname=host" in unix.text)
         self.assertTrue(self.app.CLIENT_TLS in unix.text)
-        code = unix.text.split('> "$PROXY_PY"\n', 1)[1].split("\n__BT_PROXY_EOF__", 1)[0]
+        code = unix.text.split('> "$PROXY_PY" || exit 1\n', 1)[1].split("\n__BT_PROXY_EOF__", 1)[0]
         ast.parse(code)
         for script in (unix.text, item["sh_command"]):
             result = await asyncio.to_thread(subprocess.run, ["/bin/bash", "-n"], input=script,
