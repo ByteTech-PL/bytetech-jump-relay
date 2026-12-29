@@ -238,6 +238,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ## 8. API Overview
 
+The dashboard accepts up to 16 KiB per form, 160,000 bytes for a profile request and 8 MiB per website upload. The server allows 30 seconds to receive a body. Use a smaller request after HTTP 413, retry after HTTP 408 or wait for the period specified by the Retry-After header when the service returns HTTP 503.
+
 For dashboard requests that change state, including sign-in and sign-out, send an `Origin` matching the dashboard scheme, host and port. The browser does this automatically. Interactive browser sessions use the same check. Native slot connections use their own token. Behind a reverse proxy, preserve `Host` and set `FORWARDED_ALLOW_IPS` to the IP addresses of trusted proxies only.
 
 - `GET /api/health` — container & `cloudflared_url` status (public)

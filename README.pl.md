@@ -238,6 +238,8 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ## 8. API (skrót)
 
+Limit formularza panelu to 16 KiB, żądania profilu 160 000 bajtów, a danych wysyłanych do strony 8 MiB. Serwer czeka na dane do 30 sekund. Po HTTP 413 zmniejsz żądanie. Po HTTP 408 ponów próbę. Przy HTTP 503 odczekaj czas podany w Retry-After.
+
 Dla żądań zmieniających stan, w tym logowania i wylogowania, podaj `Origin` zgodny ze schematem, hostem i portem panelu. Przeglądarka robi to automatycznie. Taka sama kontrola obowiązuje w konsoli przeglądarkowej. Natywne połączenie slotu ma własny token. Za serwerem pośredniczącym zachowaj `Host` i ustaw `FORWARDED_ALLOW_IPS` wyłącznie na adresy zaufanych serwerów pośredniczących.
 
 - `GET /api/health` — status kontenera i `cloudflared_url` (publiczny)
