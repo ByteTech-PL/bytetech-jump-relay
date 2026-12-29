@@ -130,15 +130,26 @@ for f in session.url status.conf known_hosts id_ed25519 ws_proxy.py; do
   [ "$(mode "$WORKDIR/$f")" = 600 ] || exit 5
 done
 """
-        for status in (0, 19):
-            with tempfile.TemporaryDirectory() as parent:
-                data = "set -u\nSLOT_ID=fixture\numask 077" + setup + checks + f"exit {status}\n"
+        cases = [
+            ("", "exit 0", 0, False),
+            ("", "exit 19", 19, False),
+            ("", 'kill -TERM "$$"', 143, False),
+            ("cat() { return 1; }", "exit 0", 1, False),
+            ("rm() { return 1; }", "exit 0", 1, True),
+        ]
+        for stub, end, status, retained in cases:
+            with self.subTest(end=end, stub=stub), tempfile.TemporaryDirectory() as parent:
+                data = f"set -u\nSLOT_ID=fixture\n{stub}\numask 077" + setup + checks + end + "\n"
                 result = await asyncio.to_thread(
                     subprocess.run, ["/bin/bash", "-s"], input=data, text=True,
                     env={"TMPDIR": parent, "PATH": "/usr/bin:/bin"}, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, status)
                 self.assertFalse(self.slot["token"] in result.stderr + result.stdout)
-                self.assertEqual(os.listdir(parent), [])
+                self.assertEqual(bool(os.listdir(parent)), retained)
+                if retained:
+                    self.assertIn("cleanup failed", result.stderr)
+                    self.assertNotIn("[OK]", result.stdout)
+                    self.assertNotIn(parent, result.stderr)
 
     async def test_both_platforms_require_server_identity(self):
         item = self.app._serialize_slot(self.slot, {})

@@ -2060,7 +2060,11 @@ KH_PATH="$WORKDIR/known_hosts"
 PROXY_PY="$WORKDIR/ws_proxy.py"
 
 cleanup() {
-  rm -rf "$WORKDIR" >/dev/null 2>&1 || true
+  trap - EXIT
+  if ! rm -rf -- "$WORKDIR" >/dev/null 2>&1 || [ -e "$WORKDIR" ]; then
+    printf '%s\n' 'Temporary session cleanup failed. Check the private working directory.' >&2
+    exit 1
+  fi
   printf '\033[90m[OK] Cleaned up temporary key and proxy.\033[0m\n'
 }
 trap cleanup EXIT
