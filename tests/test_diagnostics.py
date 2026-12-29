@@ -60,6 +60,21 @@ class DiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assert_private(logs.records, marker)
         self.assertIn("operation=load_state outcome=failed", logs.output[0])
 
+    async def test_login_respects_existing_operator_pause(self):
+        origin = "http://127.0.0.1:8090"
+        budget = self.app.OperatorLimits(client_limit=1)
+        with self.assertRaises(self.app.HTTPException):
+            budget.verify("127.0.0.1", lambda: False)
+        transport = httpx.ASGITransport(app=self.app.app)
+        with patch.object(self.app, "OPERATOR_LIMITS", budget):
+            async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
+                result = await client.post("/api/login", json={"password": self.app.RAW_UI_PASSWORD},
+                                           headers={"origin": origin})
+                self.assertEqual(result.status_code, 429)
+                self.assertIn("retry-after", result.headers)
+                self.assertNotIn("set-cookie", result.headers)
+                self.assertFalse((await client.get("/api/me")).json()["authenticated"])
+
     async def test_dashboard_budget_runs_before_model_parsing(self):
         transport = httpx.ASGITransport(app=self.app.app)
         origin = "http://127.0.0.1:8090"

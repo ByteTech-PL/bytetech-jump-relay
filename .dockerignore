@@ -6,6 +6,7 @@
 !websites.py
 !client_tls.py
 !request_limits.py
+!operator_limits.py
 !static/
 !static/**
 !entrypoint.sh
